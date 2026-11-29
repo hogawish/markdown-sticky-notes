@@ -98,7 +98,6 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
   const buttons = [...menu.querySelectorAll("button[data-direction]")];
   let gesture;
   let suppressContext = false;
-  let contextTimer;
   let displayedLayout;
   let serial = 0;
   let usedAlt = false;
@@ -121,10 +120,10 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
   function finish() {
     const current = gesture;
     gesture = undefined;
-    window.clearTimeout(current.timer);
+    window.clearTimeout(current.previewTimer);
+    window.clearTimeout(current.expiry);
     menu.hidden = true;
     menu.classList.remove("marking-preview");
-    contextTimer = window.setTimeout(() => { suppressContext = false; }, 0);
     highlight(null);
     return current;
   }
@@ -181,7 +180,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     }
     current.altPhase = true;
     point(current, dx, dy);
-    window.clearTimeout(current.timer);
+    window.clearTimeout(current.previewTimer);
     showPreview(current);
     current.tracking = true;
     void trackPointer(current.anchor, current.serial, true).catch(() => null).then(release => {
@@ -211,14 +210,16 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     event.stopImmediatePropagation();
   };
   document.addEventListener("contextmenu", event => {
-    if (suppressContext || (event.altKey && event.button === 2 && canOpen(event))) consume(event);
+    if (event.button === 2 && (suppressContext || (event.altKey && canOpen(event)))) consume(event);
   }, true);
   document.addEventListener("pointerdown", event => {
+    // Windows can deliver the context menu event after the gesture is finished.
+    // A new press starts a new right-click, independent of dispatch timing.
+    suppressContext = false;
     if (event.button !== 2 || event.isPrimary === false || !event.altKey ||
         event.ctrlKey || event.shiftKey || event.metaKey || !canOpen(event)) return;
     cancel();
     panel.close(menu);
-    window.clearTimeout(contextTimer);
     suppressContext = true;
     usedAlt = true;
     consume(event);
@@ -233,7 +234,8 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     };
     gesture = current;
     render(current);
-    current.timer = window.setTimeout(() => showPreview(current), 140);
+    current.previewTimer = window.setTimeout(() => showPreview(current), 140);
+    current.expiry = window.setTimeout(cancel, 31000);
     current.tracking = true;
     void trackPointer(current.anchor, current.serial).catch(() => null).then(release => {
       current.tracking = false;
@@ -250,7 +252,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     const dy = event.clientY - gesture.anchor.y;
     point(gesture, dx, dy);
     if (menu.hidden && directionOf(dx, dy, gesture.layout.mode)) {
-      window.clearTimeout(gesture.timer);
+      window.clearTimeout(gesture.previewTimer);
       showPreview(gesture);
     }
   }, true);
@@ -280,5 +282,5 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     gesture.altEnded = true;
     if (gesture.altPhase && (!gesture.tracking || directionOf(...gesture.position, gesture.layout.mode))) chooseDirection(...gesture.position);
   }, true);
-  window.addEventListener("blur", pointerLost);
+  window.addEventListener("blur", cancel);
 }

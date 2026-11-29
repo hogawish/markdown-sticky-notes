@@ -44,7 +44,7 @@ test("a Windows release still selects once after the editor loses pointer captur
     document: {addEventListener: (type, listener) => listeners.set(type, listener)},
     window: {
       addEventListener: (type, listener) => listeners.set(type, listener),
-      setTimeout: callback => { preview = callback; },
+      setTimeout: (callback, ms) => { if (ms === 140) preview = callback; },
       clearTimeout() {},
       innerWidth: 400, innerHeight: 300,
     },
@@ -63,7 +63,6 @@ test("a Windows release still selects once after the editor loses pointer captur
   assert.equal(menu.hidden, false);
   assert.equal(opened, 0);
   listeners.get("lostpointercapture")();
-  listeners.get("blur")();
   motion([1, 65, -60]);
   assert.equal(armed.get("up-right"), true);
   listeners.get("pointerup")({button: 2, pointerId: 3, clientX: 120, clientY: 60,
@@ -99,4 +98,20 @@ test("a Windows release still selects once after the editor loses pointer captur
   release([65, -60, false]);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(actions, ["list", "list", "list"]);
+
+  let consumed = false;
+  const context = {button: 2, altKey: false, preventDefault() { consumed = true; }, stopImmediatePropagation() {}};
+  listeners.get("contextmenu")(context);
+  assert.equal(consumed, true, "the contextmenu for the gesture is swallowed even after Alt release");
+  consumed = false;
+  listeners.get("pointerdown")({button: 2, altKey: false});
+  listeners.get("contextmenu")(context);
+  assert.equal(consumed, false, "an ordinary right-click is independent of the previous gesture");
+
+  listeners.get("pointerdown")({...eventMethods, button: 2, altKey: true, pointerId: 3, clientX: 120, clientY: 60});
+  listeners.get("blur")();
+  release([65, -60, true]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(menu.hidden, true);
+  assert.deepEqual(actions, ["list", "list", "list"], "switching windows cancels the gesture");
 });
