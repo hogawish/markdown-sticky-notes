@@ -32,6 +32,7 @@ async function setup(handler, {failInit = false, archived = false} = {}) {
   const get = id => {if(!elements.has(id)) elements.set(id, element());return elements.get(id);};
   const context = vm.createContext({console, innerWidth: 350, innerHeight: 300,
     MutationObserver: class { observe() {} disconnect() {} },
+    bindMarkingMenu() {},
     createNotePanel() {
       let active;
       return {

@@ -101,6 +101,23 @@
       <h2 id="settings-title">設定</h2>
       <form method="dialog"><button type="submit" autofocus>閉じる</button></form>
     </div>
+    <section id="marking-settings" class="image-cleanup" aria-labelledby="marking-title">
+      <h3 id="marking-title">マウスメニュー <kbd>Alt</kbd>＋右クリック</h3>
+      <label for="marking-mode">方向数</label>
+      <select id="marking-mode"><option value="4">4方向</option><option value="8">8方向</option></select>
+      <div class="marking-assignments">
+        <label>↑ 上 <select data-direction="up"></select></label>
+        <label>→ 右 <select data-direction="right"></select></label>
+        <label>↓ 下 <select data-direction="down"></select></label>
+        <label>← 左 <select data-direction="left"></select></label>
+        <label hidden>↗ 右上 <select data-direction="up-right"></select></label>
+        <label hidden>↘ 右下 <select data-direction="down-right"></select></label>
+        <label hidden>↙ 左下 <select data-direction="down-left"></select></label>
+        <label hidden>↖ 左上 <select data-direction="up-left"></select></label>
+      </div>
+      <button type="button">既定に戻す</button>
+      <div role="status"></div>
+    </section>
     <section class="image-cleanup">
       <h3>ゴミ箱</h3>
       <button id="open-trash" type="button">ゴミ箱を開く</button>

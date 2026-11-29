@@ -6,6 +6,7 @@ import { noteImages } from "./note-images.js";
 import { bindTrashManager } from "./trash-manager.js";
 import { bindNoteGroups } from "./note-groups.js";
 import { bindFolderMove, movedPath, displayFolder } from "./folder-move.js";
+import { bindMarkingSettings } from "./marking-menu.js";
 // 一覧窓。登録フォルダの付箋を一覧にして、クリックで開く。
 import { selectNotes, choices, statusChoices, statusGroup, statusLabel, UNASSIGNED } from "./list-model.js";
 const { invoke } = window.__TAURI__.core;
@@ -769,6 +770,7 @@ function showHistoryError(message) {
 }
 
 const settingsDialog = $("settings-dialog");
+const refreshMarkingSettings = bindMarkingSettings($("marking-settings"), localStorage);
 const folderMove=bindFolderMove({getFolders:()=>cachedFolders,refresh,onMoved:result=>{
   selected.clear();expandedPreviews.clear();last='';
   const target=$('target');
@@ -817,6 +819,7 @@ for (const id of ["bulk-trash-dialog", "bulk-clear-links-dialog", "discard-tags-
 }
 
 function openSettings(){
+  refreshMarkingSettings();
   folderMove.refresh();
   showHistoryError("");
   renderStyleManager($("list-style-manager"), () => { savedStyleFields = styleFields(); });

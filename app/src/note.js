@@ -1,6 +1,7 @@
 import { createNotePanel } from "./note-panel.js";
 import { bindTagEditor } from "./tag-editor.js";
 import { bindModifierDrag, hasFrontModifiers } from "./modifier-drag.js";
+import { bindMarkingMenu } from "./marking-menu.js";
 import { bindPlacementShortcuts } from "./placement-shortcuts.js";
 import { bindNoteParent } from "./note-parent.js";
 import { choices } from "./list-model.js";
@@ -804,6 +805,21 @@ function renderArrangement() {
     button.setAttribute("aria-pressed", String(button.dataset.direction === arrangeDirection));
   }
 }
+const markingButtons = {pin: "pin", tab: "return-tab", minimize: "minimize", list: "open-list",
+  color: "color", duplicate: "duplicate-note", layers: "layer-order-open", size: "reset-note-size"};
+bindMarkingMenu({
+  document, window, menu: $("marking-menu"), panel, storage: localStorage,
+  canOpen: event => !!note && !closing && !attachmentAction &&
+    !event.target.closest("input, textarea, select, dialog, [popover]"),
+  available: action => Object.hasOwn(markingButtons, action) &&
+    !$(markingButtons[action]).disabled && (action !== "tab" || !!currentTabLink),
+  execute: action => $(markingButtons[action]).click(),
+  trackPointer: ({x, y}, serial, altOnly = false) => invoke("track_marking_pointer", {x, y, serial, altOnly}),
+  listenMotion: callback => {
+    void window.__TAURI__.window.getCurrentWindow().listen("sticky-marking-motion", ({payload}) => callback(payload))
+      .catch(error => setStatus(String(error)));
+  },
+});
 document.addEventListener("contextmenu", event => {
   const target = event.target;
   // An undersized window can leave only a sliver of a button visible.
