@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.0
+
+- Add a configurable four- or eight-direction note menu. Open it with Alt+right-click and select with a click, a right-button gesture, or by moving while holding Alt and then releasing Alt. Highlights follow the visible item under the pointer.
+
 ## 0.13.3
 
 - Hold Ctrl+Shift and click an overlapping note to keep it temporarily in front. Use the wheel to scroll the body and drag the body to move the note without selecting text. Ctrl+wheel still changes text size.

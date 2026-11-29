@@ -97,7 +97,7 @@ export function createNotePanel(invoke, onError) {
     return opening;
   }
 
-  async function mountPanel(element, { anchor, width = 252, extras = [], mount, onDismiss, onClose }) {
+  async function mountPanel(element, { anchor, width = 252, extras = [], mount, onDismiss, onClose, centered }) {
     try {
       if (active && !(await dismiss({hide: false}))) return;
       const doc = await childDocument();
@@ -121,7 +121,7 @@ export function createNotePanel(invoke, onError) {
       const position = focus => {
         if (active !== current) return Promise.resolve();
         const height = Math.ceil(element.getBoundingClientRect().height);
-        return native("show_note_panel", { x: Math.round(current.anchor.x), y: Math.round(current.anchor.y), width, height, focus });
+        return native("show_note_panel", { x: Math.round(current.anchor.x), y: Math.round(current.anchor.y), width, height, focus, centered });
       };
       current.focus = () => position(true);
       // Size the wrapping controls at the final width before the first paint.
