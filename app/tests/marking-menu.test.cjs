@@ -5,6 +5,7 @@ test("four-direction layouts retain their settings and offer diagonal defaults i
   const {directionOf, readMarkingMenu} = await import("../src/marking-menu.js");
   const layout = readMarkingMenu({getItem: () => JSON.stringify({right: "color"})});
   assert.equal(layout.mode, 4);
+  assert.equal(layout.trigger, "alt-right");
   assert.equal(layout.right, "color");
   assert.equal(layout["up-left"], "size");
   assert.equal(directionOf(60, -50, 4), "right");
@@ -28,6 +29,19 @@ test("the visible button takes priority over the angle when the preview is clamp
   assert.equal(directionOf(65, -100, 8, "up"), "up-right");
 });
 
+test("the shelf shares the trigger but keeps a separate four-direction layout", async () => {
+  const {readMarkingMenu} = await import("../src/marking-menu.js");
+  const values = {
+    "sticky.markingMenu": {mode: 8, trigger: "middle", up: "pin"},
+    "sticky.shelfMarkingMenu": {up: "list", left: "none", down: "restore", right: "pin"},
+  };
+  const storage = {getItem: key => JSON.stringify(values[key])};
+  assert.deepEqual(readMarkingMenu(storage, true), {
+    mode: 4, trigger: "middle", up: "list", right: "none", down: "restore", left: "none",
+  });
+  assert.equal(readMarkingMenu(storage).up, "pin");
+});
+
 test("a Windows release still selects once after the editor loses pointer capture", async () => {
   const {bindMarkingMenu} = await import("../src/marking-menu.js");
   const listeners = new Map();
@@ -38,19 +52,27 @@ test("a Windows release still selects once after the editor loses pointer captur
     getBoundingClientRect: () => ({left: 0, right: 0, top: 0, bottom: 0}),
     classList: {toggle: (_, active) => armed.set(direction, active)},
   }));
-  let release, preview, motion, opened = 0;
+  let release, preview, motion, trigger, cancelUntracked;
+  const opened = [];
+  let checkPopup;
   const menu = {hidden: true, style: {}, classList: {add() {}, remove() {}}, querySelectorAll: () => buttons};
   bindMarkingMenu({
     document: {addEventListener: (type, listener) => listeners.set(type, listener)},
     window: {
       addEventListener: (type, listener) => listeners.set(type, listener),
-      setTimeout: (callback, ms) => { if (ms === 140) preview = callback; },
+      setTimeout: (callback, ms) => {
+        if (ms === 140) preview = callback;
+        if (ms === 60) cancelUntracked = callback;
+      },
       clearTimeout() {},
       innerWidth: 400, innerHeight: 300,
     },
     menu,
-    panel: {open: async () => { opened++; }, close() {}},
-    storage: {getItem: () => JSON.stringify({mode: 8, "up-right": "list"})},
+    panel: {
+      open: async (_menu, options) => { opened.push(options.preview); checkPopup = options.isCurrent; menu.hidden = false; },
+      close: () => { menu.hidden = true; },
+    },
+    storage: {getItem: () => JSON.stringify({mode: 8, trigger, "up-right": "list"})},
     canOpen: () => true,
     available: action => !!action,
     execute: action => actions.push(action),
@@ -61,7 +83,7 @@ test("a Windows release still selects once after the editor loses pointer captur
     preventDefault() {}, stopImmediatePropagation() {}});
   preview();
   assert.equal(menu.hidden, false);
-  assert.equal(opened, 0);
+  assert.deepEqual(opened, [true]);
   listeners.get("lostpointercapture")();
   motion([1, 65, -60]);
   assert.equal(armed.get("up-right"), true);
@@ -73,7 +95,7 @@ test("a Windows release still selects once after the editor loses pointer captur
   listeners.get("pointerup")({button: 2, pointerId: 3});
   assert.deepEqual(actions, ["list"]);
   assert.equal(menu.hidden, true);
-  assert.equal(opened, 0);
+  assert.deepEqual(opened, [true]);
 
   const eventMethods = {preventDefault() {}, stopImmediatePropagation() {}};
   listeners.get("pointerdown")({...eventMethods, button: 2, altKey: true, pointerId: 3, clientX: 120, clientY: 60});
@@ -114,4 +136,57 @@ test("a Windows release still selects once after the editor loses pointer captur
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(menu.hidden, true);
   assert.deepEqual(actions, ["list", "list", "list"], "switching windows cancels the gesture");
+
+  const middle = {button: 1, pointerId: 4, clientX: 120, clientY: 60, ...eventMethods};
+  consumed = false;
+  listeners.get("pointerdown")({...middle, preventDefault() {consumed = true;}});
+  assert.equal(consumed, false, "default mode keeps ordinary middle click");
+  trigger = "middle";
+  listeners.get("pointerdown")({...middle, preventDefault() {consumed = true;}});
+  assert.equal(consumed, true);
+  listeners.get("pointerup")({...middle, type: "pointerup", clientX: 185, clientY: 0});
+  assert.deepEqual(actions, ["list", "list", "list", "list"]);
+  consumed = false;
+  listeners.get("auxclick")({...middle, preventDefault() {consumed = true;}});
+  assert.equal(consumed, true, "no browser middle-click action after a marking gesture");
+
+  listeners.get("pointerdown")(middle);
+  preview();
+  assert.equal(menu.hidden, false, "the preview remains visible during the hold");
+  listeners.get("pointerup")({...middle, type: "pointerup", isTrusted: true});
+  assert.equal(menu.hidden, false, "wait for the native release");
+  release([0, 0, false]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(opened.at(-1), true, "a stationary middle release does not open a clickable menu");
+  assert.equal(menu.hidden, true);
+  assert.deepEqual(actions, ["list", "list", "list", "list"]);
+
+  listeners.get("pointerdown")(middle);
+  listeners.get("pointerup")({...middle, type: "pointerup", isTrusted: true, clientX: 185, clientY: 0});
+  release([0, 0, false]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(actions, ["list", "list", "list", "list", "list"], "a captured flick wins over the late native anchor");
+
+  listeners.get("pointerdown")(middle);
+  preview();
+  release(null);
+  await new Promise(resolve => setImmediate(resolve));
+  cancelUntracked();
+  assert.equal(menu.hidden, true, "an untracked hold cannot leave a preview behind");
+
+  listeners.get("pointerdown")(middle);
+  release([0, 0, false]);
+  await new Promise(resolve => setImmediate(resolve));
+  listeners.get("pointerup")({...middle, type: "pointerup", isTrusted: true, clientX: 185, clientY: 0});
+  assert.deepEqual(actions, ["list", "list", "list", "list", "list", "list"], "late DOM motion survives a stationary native release");
+
+  trigger = "alt-right";
+  const right = {...middle, button: 2, altKey: true};
+  listeners.get("pointerdown")(right);
+  listeners.get("pointerup")({...right, type: "pointerup", altKey: false});
+  release([0, 0, false]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checkPopup(), true, "stationary Alt+right queues a clickable popup");
+  listeners.get("blur")();
+  assert.equal(checkPopup(), false, "switching apps invalidates the queued popup");
 });

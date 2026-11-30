@@ -771,6 +771,7 @@ function showHistoryError(message) {
 
 const settingsDialog = $("settings-dialog");
 const refreshMarkingSettings = bindMarkingSettings($("marking-settings"), localStorage);
+const refreshShelfMarkingSettings = bindMarkingSettings($("shelf-marking-settings"), localStorage, true);
 const folderMove=bindFolderMove({getFolders:()=>cachedFolders,refresh,onMoved:result=>{
   selected.clear();expandedPreviews.clear();last='';
   const target=$('target');
@@ -820,6 +821,7 @@ for (const id of ["bulk-trash-dialog", "bulk-clear-links-dialog", "discard-tags-
 
 function openSettings(){
   refreshMarkingSettings();
+  refreshShelfMarkingSettings();
   folderMove.refresh();
   showHistoryError("");
   renderStyleManager($("list-style-manager"), () => { savedStyleFields = styleFields(); });

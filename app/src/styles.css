@@ -183,7 +183,6 @@ button.primary:hover { background: #ffcc1a; }
 .marking-assignments label { display: grid; gap: 2px; }
 .marking-assignments label[hidden] { display: none; }
 .marking-assignments select { width: 100%; }
-#marking-title kbd { font-size: 11px; font-weight: normal; }
 .settings-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .settings-header h2 { margin: 0; font-size: 16px; }
 .image-cleanup { margin-top: 12px; padding: 8px 10px; border: 1px solid #e8dfc8; border-radius: 8px; font-size: 12px; }
@@ -398,17 +397,8 @@ dialog::backdrop { background: #0005; }
 }
 #marking-menu button { min-height: 42px; background: #fff4d0; padding: 3px; }
 #marking-menu button[hidden] { display: none; }
-#marking-menu.marking-preview {
-  position: fixed;
-  z-index: 50;
-  width: min(336px, 100vw);
-  height: min(176px, 100vh);
-  background: #fffdf5;
-  pointer-events: none;
-}
 #marking-menu button:not(:disabled):is(:hover, :focus-visible, .armed) { background: #f4d676; }
 #marking-menu button.armed { outline: 2px solid #916e23; outline-offset: -2px; }
-body.note:has(.marking-preview) #editor :is(.cm-content, .cm-line, .cm-url, .cm-link-label) { cursor: default; }
 #marking-menu button:disabled { opacity: .45; cursor: default; }
 #marking-menu [data-direction="up"] { grid-area: up; }
 #marking-menu [data-direction="right"] { grid-area: right; }

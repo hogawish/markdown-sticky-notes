@@ -9,22 +9,37 @@ const markingActions = {
   duplicate: "複製",
   layers: "重なり順",
   size: "標準サイズ",
+  selectBranch: "子孫ごと選択",
+  minimizeSelection: "選択を一括最小化",
+  minimizeBranch: "子孫ごと最小化",
 };
 const defaults = {
   mode: 4,
+  trigger: "alt-right",
   up: "pin", right: "tab", down: "minimize", left: "list",
   "up-right": "color", "down-right": "duplicate", "down-left": "layers", "up-left": "size",
 };
 const storageKey = "sticky.markingMenu";
+const shelfActions = {none: "なし", restore: "この画面の付箋をすべて戻す", list: "付箋一覧"};
+const shelfDefaults = {up: "restore", right: "none", down: "none", left: "list"};
+const shelfKey = "sticky.shelfMarkingMenu";
 
-export function readMarkingMenu(storage) {
+export function readMarkingMenu(storage, shelf = false) {
   let saved;
   try { saved = JSON.parse(storage.getItem(storageKey)); } catch {}
+  const trigger = ["alt-right", "middle", "both"].includes(saved?.trigger) ? saved.trigger : defaults.trigger;
+  if (shelf) {
+    try { saved = JSON.parse(storage.getItem(shelfKey)); } catch { saved = null; }
+    const assignments = Object.fromEntries(fourDirections.map(direction => [
+      direction, Object.hasOwn(shelfActions, saved?.[direction]) ? saved[direction] : shelfDefaults[direction],
+    ]));
+    return {mode: 4, trigger, ...assignments};
+  }
   const assignments = Object.fromEntries(eightDirections.map(direction => {
     const action = saved?.[direction];
     return [direction, typeof action === "string" && Object.hasOwn(markingActions, action) ? action : defaults[direction]];
   }));
-  return {mode: saved?.mode === 8 ? 8 : 4, ...assignments};
+  return {mode: saved?.mode === 8 ? 8 : 4, trigger, ...assignments};
 }
 
 export function directionOf(dx, dy, mode, previous) {
@@ -54,12 +69,13 @@ export function directionAt(anchor, dx, dy, mode, visibleTargets, previous) {
   return directionOf(dx, dy, mode, previous);
 }
 
-export function bindMarkingSettings(section, storage) {
-  const fields = [...section.querySelectorAll("select[data-direction]")];
+export function bindMarkingSettings(section, storage, shelf = false) {
+  const fields = [...section.querySelectorAll(":scope > .marking-assignments select[data-direction]")];
   const mode = section.querySelector("#marking-mode");
+  const trigger = section.querySelector("#marking-trigger");
   for (const field of fields) {
     const doc = field.ownerDocument;
-    field.replaceChildren(...Object.entries(markingActions).map(([value, label]) => {
+    field.replaceChildren(...Object.entries(shelf ? shelfActions : markingActions).map(([value, label]) => {
       const option = doc.createElement("option");
       option.value = value;
       option.textContent = label;
@@ -68,8 +84,9 @@ export function bindMarkingSettings(section, storage) {
   }
   const status = section.querySelector("[role=status]");
   const refresh = () => {
-    const saved = readMarkingMenu(storage);
-    mode.value = String(saved.mode);
+    const saved = readMarkingMenu(storage, shelf);
+    if (mode) mode.value = String(saved.mode);
+    if (trigger) trigger.value = saved.trigger;
     for (const field of fields) {
       field.value = saved[field.dataset.direction];
       field.closest("label").hidden = saved.mode === 4 && !fourDirections.includes(field.dataset.direction);
@@ -78,7 +95,7 @@ export function bindMarkingSettings(section, storage) {
   };
   const save = layout => {
     try {
-      storage.setItem(storageKey, JSON.stringify(layout));
+      storage.setItem(shelf ? shelfKey : storageKey, JSON.stringify(layout));
       refresh();
     } catch {
       refresh();
@@ -86,20 +103,22 @@ export function bindMarkingSettings(section, storage) {
     }
   };
   section.addEventListener("change", event => {
-    if (event.target === mode || fields.includes(event.target)) {
-      save({mode: Number(mode.value), ...Object.fromEntries(fields.map(field => [field.dataset.direction, field.value]))});
+    if (event.target === mode || event.target === trigger || fields.includes(event.target)) {
+      const assignments = Object.fromEntries(fields.map(field => [field.dataset.direction, field.value]));
+      save(shelf ? assignments : {mode: Number(mode.value), trigger: trigger.value, ...assignments});
     }
   });
-  section.querySelector("button").addEventListener("click", () => save(defaults));
+  section.querySelector("button").addEventListener("click", () => save(shelf ? shelfDefaults : defaults));
   return refresh;
 }
 
-export function bindMarkingMenu({ document, window, menu, panel, storage, canOpen, available, execute, trackPointer, listenMotion }) {
+export function bindMarkingMenu({ document, window, menu, panel, storage, canOpen, available, execute, trackPointer, listenMotion, shelf = false }) {
   const buttons = [...menu.querySelectorAll("button[data-direction]")];
   let gesture;
-  let suppressContext = false;
+  let consumedButton;
   let displayedLayout;
   let serial = 0;
+  let popupRequest = 0;
   let usedAlt = false;
 
   function highlight(direction) {
@@ -111,8 +130,8 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     for (const button of buttons) {
       const direction = button.dataset.direction;
       const action = current.layout[direction];
-      button.hidden = current.layout.mode === 4 && !fourDirections.includes(direction);
-      button.textContent = markingActions[action];
+      button.hidden = action === "none" || (current.layout.mode === 4 && !fourDirections.includes(direction));
+      button.textContent = (shelf ? shelfActions : markingActions)[action];
       button.disabled = !available(action);
     }
   }
@@ -122,14 +141,16 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     gesture = undefined;
     window.clearTimeout(current.previewTimer);
     window.clearTimeout(current.expiry);
-    menu.hidden = true;
-    menu.classList.remove("marking-preview");
+    window.clearTimeout(current.releaseTimer);
     highlight(null);
     return current;
   }
 
   function cancel() {
-    if (gesture) finish();
+    if (gesture) {
+      finish();
+      panel.close(menu);
+    }
   }
 
   function pointerLost() {
@@ -147,28 +168,43 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
   }
 
   function selectionAt(current, dx, dy) {
-    return directionAt(current.anchor, dx, dy, current.layout.mode, menu.hidden ? [] : buttons, current.direction);
+    const geometry = current.geometry;
+    if (!geometry) return directionOf(dx, dy, current.layout.mode, current.direction);
+    const [x, y, scale] = geometry;
+    return directionAt({x, y}, dx * scale, dy * scale, current.layout.mode, buttons, current.direction);
   }
 
   function chooseDirection(dx, dy) {
     const direction = selectionAt(gesture, dx, dy);
     const current = finish();
     const action = current.layout[direction];
-    if (available(action)) execute(action);
-    else void panel.open(menu, {anchor: current.anchor, width: 336, centered: true});
+    const selected = available(action);
+    if (!selected && current.button !== 1) {
+      const request = ++popupRequest;
+      void panel.open(menu, {
+        anchor: current.anchor, width: 336, centered: true,
+        isCurrent: () => request === popupRequest,
+      });
+      return;
+    }
+    panel.close(menu);
+    if (selected) execute(action);
   }
 
   function showPreview(current) {
-    const width = Math.min(window.innerWidth, 336);
-    const height = Math.min(window.innerHeight, 176);
-    menu.style.left = Math.max(0, Math.min(window.innerWidth - width, current.anchor.x - width / 2)) + "px";
-    menu.style.top = Math.max(0, Math.min(window.innerHeight - height, current.anchor.y - height / 2)) + "px";
-    menu.classList.add("marking-preview");
-    menu.hidden = false;
-    if (current.position) point(current, ...current.position);
+    if (current.previewRequested) return;
+    current.previewRequested = true;
+    void panel.open(menu, {
+      anchor: current.anchor, width: 336, centered: true, preview: true,
+      isCurrent: () => gesture === current,
+    }).then(geometry => {
+      if (gesture !== current) return;
+      current.geometry = geometry;
+      if (current.position) point(current, ...current.position);
+    });
   }
 
-  function rightReleased(dx, dy, altDown) {
+  function buttonReleased(dx, dy, altDown) {
     const current = gesture;
     if (!altDown || directionOf(dx, dy, current.layout.mode)) {
       chooseDirection(dx, dy);
@@ -183,12 +219,20 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     window.clearTimeout(current.previewTimer);
     showPreview(current);
     current.tracking = true;
-    void trackPointer(current.anchor, current.serial, true).catch(() => null).then(release => {
+    void trackPointer(current.anchor, current.serial, "alt").catch(() => null).then(release => {
       current.tracking = false;
       if (gesture !== current) return;
       if (release) chooseDirection(release[0], release[1]);
       else if (current.altEnded) chooseDirection(...current.position);
     });
+  }
+
+  function completeMiddle(current) {
+    if (gesture !== current) return;
+    const dom = current.domRelease;
+    const position = dom && directionOf(dom[0], dom[1], current.layout.mode) ? dom : current.nativeRelease ?? dom;
+    if (position) buttonReleased(position[0], position[1], false);
+    else cancel();
   }
 
   listenMotion(([serial, dx, dy]) => {
@@ -210,38 +254,56 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     event.stopImmediatePropagation();
   };
   document.addEventListener("contextmenu", event => {
-    if (event.button === 2 && (suppressContext || (event.altKey && canOpen(event)))) consume(event);
+    if (event.button === 2 && consumedButton === 2) consume(event);
+  }, true);
+  for (const type of ["mousedown", "auxclick"]) document.addEventListener(type, event => {
+    // Prevent Chromium's middle-button autoscroll and middle-click link actions.
+    if (event.button === 1 && consumedButton === 1) consume(event);
   }, true);
   document.addEventListener("pointerdown", event => {
     // Windows can deliver the context menu event after the gesture is finished.
     // A new press starts a new right-click, independent of dispatch timing.
-    suppressContext = false;
-    if (event.button !== 2 || event.isPrimary === false || !event.altKey ||
+    consumedButton = undefined;
+    ++popupRequest;
+    if (event.button === 0 && !gesture) panel.close(menu);
+    const altRight = event.button === 2 && event.altKey;
+    const middle = event.button === 1 && !event.altKey;
+    if ((!altRight && !middle) || event.isPrimary === false ||
         event.ctrlKey || event.shiftKey || event.metaKey || !canOpen(event)) return;
+    const layout = readMarkingMenu(storage, shelf);
+    if (altRight ? layout.trigger === "middle" : layout.trigger === "alt-right") return;
     cancel();
     panel.close(menu);
-    suppressContext = true;
-    usedAlt = true;
+    consumedButton = event.button;
+    usedAlt = altRight;
     consume(event);
     if (event.isTrusted) {
       try { event.target.setPointerCapture(event.pointerId); } catch {}
     }
     const current = {
       id: event.pointerId,
+      button: event.button,
       serial: ++serial,
       anchor: {x: event.clientX, y: event.clientY},
-      layout: readMarkingMenu(storage),
+      layout,
     };
     gesture = current;
     render(current);
     current.previewTimer = window.setTimeout(() => showPreview(current), 140);
-    current.expiry = window.setTimeout(cancel, 31000);
+    if (altRight) current.expiry = window.setTimeout(cancel, 31000);
     current.tracking = true;
-    void trackPointer(current.anchor, current.serial).catch(() => null).then(release => {
+    void trackPointer(current.anchor, current.serial, altRight ? "right" : "middle").catch(() => null).then(release => {
       current.tracking = false;
       if (gesture !== current || current.altPhase) return;
+      if (current.button === 1) {
+        current.nativeRelease = release;
+        if (current.domRelease || (current.lost && release)) completeMiddle(current);
+        // Windows can report release before WebView2 delivers its queued event.
+        else current.releaseTimer = window.setTimeout(() => completeMiddle(current), 60);
+        return;
+      }
       const position = release ?? current.domRelease;
-      if (position) rightReleased(...position);
+      if (position) buttonReleased(position[0], position[1], position[2]);
       else if (current.lost) cancel();
     });
   }, true);
@@ -251,23 +313,33 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     const dx = event.clientX - gesture.anchor.x;
     const dy = event.clientY - gesture.anchor.y;
     point(gesture, dx, dy);
-    if (menu.hidden && directionOf(dx, dy, gesture.layout.mode)) {
+    if (!gesture.previewRequested && directionOf(dx, dy, gesture.layout.mode)) {
       window.clearTimeout(gesture.previewTimer);
       showPreview(gesture);
     }
   }, true);
-  function releaseRightButton(event) {
-    if (!gesture || gesture.altPhase || event.button !== 2 ||
+  function releaseButton(event) {
+    if (!gesture || gesture.altPhase || event.button !== gesture.button ||
         (event.type === "pointerup" && event.pointerId !== gesture.id)) return;
     consume(event);
     const position = [event.clientX - gesture.anchor.x, event.clientY - gesture.anchor.y];
+    // For real middle-button input, keep the preview up until Windows
+    // observes the physical release, even if WebView2 drops pointer capture.
+    if (gesture.button === 1 && event.isTrusted && (gesture.tracking || gesture.releaseTimer !== undefined)) {
+      gesture.domRelease = [...position, false];
+      if (!gesture.tracking) completeMiddle(gesture);
+      return;
+    }
     // A local directional release is definitive. Wait for Windows when the
     // WebView reports no direction, as the pointer may be outside the note.
-    if (directionOf(...position, gesture.layout.mode) || !gesture.tracking) rightReleased(...position, event.altKey);
-    else gesture.domRelease = [...position, event.altKey];
+    if (directionOf(...position, gesture.layout.mode) || !gesture.tracking) {
+      buttonReleased(...position, gesture.button === 2 && event.altKey);
+    } else {
+      gesture.domRelease = [...position, event.altKey];
+    }
   }
-  document.addEventListener("pointerup", releaseRightButton, true);
-  document.addEventListener("mouseup", releaseRightButton, true);
+  document.addEventListener("pointerup", releaseButton, true);
+  document.addEventListener("mouseup", releaseButton, true);
   document.addEventListener("pointercancel", pointerLost, true);
   document.addEventListener("lostpointercapture", pointerLost, true);
   document.addEventListener("keydown", event => {
@@ -282,5 +354,8 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     gesture.altEnded = true;
     if (gesture.altPhase && (!gesture.tracking || directionOf(...gesture.position, gesture.layout.mode))) chooseDirection(...gesture.position);
   }, true);
-  window.addEventListener("blur", cancel);
+  window.addEventListener("blur", () => {
+    ++popupRequest;
+    cancel();
+  });
 }

@@ -806,15 +806,27 @@ function renderArrangement() {
   }
 }
 const markingButtons = {pin: "pin", tab: "return-tab", minimize: "minimize", list: "open-list",
-  color: "color", duplicate: "duplicate-note", layers: "layer-order-open", size: "reset-note-size"};
+  color: "color", duplicate: "duplicate-note", layers: "layer-order-open", size: "reset-note-size",
+  selectBranch: "select-note-branch", minimizeSelection: "minimize-selected"};
+const hasDragSelection = () => document.body.classList.contains("drag-selected");
+async function manageBranch(action) {
+  panel.close(arrangeMenu);
+  try {
+    if (action !== "minimizeSelection") await invoke("select_note_branch");
+    if (action !== "selectBranch") await invoke("minimize_drag_selection");
+  } catch (error) {
+    setStatus(String(error));
+  }
+}
 bindMarkingMenu({
   document, window, menu: $("marking-menu"), panel, storage: localStorage,
   canOpen: event => !!note && !closing && !attachmentAction &&
     !event.target.closest("input, textarea, select, dialog, [popover]"),
-  available: action => Object.hasOwn(markingButtons, action) &&
-    !$(markingButtons[action]).disabled && (action !== "tab" || !!currentTabLink),
-  execute: action => $(markingButtons[action]).click(),
-  trackPointer: ({x, y}, serial, altOnly = false) => invoke("track_marking_pointer", {x, y, serial, altOnly}),
+  available: action => action === "minimizeBranch" || (Object.hasOwn(markingButtons, action) &&
+    !$(markingButtons[action]).disabled && (action !== "tab" || !!currentTabLink) &&
+    (action !== "minimizeSelection" || hasDragSelection())),
+  execute: action => action === "minimizeBranch" ? manageBranch(action) : $(markingButtons[action]).click(),
+  trackPointer: ({x, y}, serial, input) => invoke("track_marking_pointer", {x, y, serial, input, pixelRatio: window.devicePixelRatio}),
   listenMotion: callback => {
     void window.__TAURI__.window.getCurrentWindow().listen("sticky-marking-motion", ({payload}) => callback(payload))
       .catch(error => setStatus(String(error)));
@@ -831,7 +843,7 @@ document.addEventListener("contextmenu", event => {
   event.preventDefault();
   event.stopPropagation();
   arrangeOptions.hidden = true;
-  const selected = document.body.classList.contains("drag-selected");
+  const selected = hasDragSelection();
   $("merge-selected").hidden = !selected;
   $("minimize-selected").hidden = !selected;
   $("arrange-open").hidden = !selected;
@@ -848,16 +860,8 @@ document.addEventListener("contextmenu", event => {
     },
   });
 }, {capture: true});
-$("select-note-branch").addEventListener("click", async () => {
-  panel.close(arrangeMenu);
-  try { await invoke("select_note_branch"); }
-  catch (error) { setStatus(String(error)); }
-});
-$("minimize-selected").addEventListener("click", async () => {
-  panel.close(arrangeMenu);
-  try { await invoke("minimize_drag_selection"); }
-  catch (error) { setStatus(String(error)); }
-});
+$("select-note-branch").addEventListener("click", () => manageBranch("selectBranch"));
+$("minimize-selected").addEventListener("click", () => manageBranch("minimizeSelection"));
 $("copy-note-reference").addEventListener("click", async event => {
   const clipboard = event.currentTarget.ownerDocument.defaultView.navigator.clipboard;
   try {

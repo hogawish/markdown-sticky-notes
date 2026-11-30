@@ -543,24 +543,9 @@ fn open_window_with(
     let pin = req.and_then(|r| r.pin).unwrap_or(ns.pin);
 
     let panel_app = app.clone();
-    let panel_label = note_panel::label(&label);
+    let panel_source = label.clone();
     let w = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("note.html".into()))
-        .on_new_window(move |url, features| {
-            use tauri::webview::NewWindowResponse;
-            if url.as_str() != "about:blank" { return NewWindowResponse::Deny; }
-            let result = WebviewWindowBuilder::new(&panel_app, &panel_label, WebviewUrl::External(url))
-                .window_features(features)
-                .title("付箋メニュー")
-                .inner_size(280.0, 240.0)
-                .decorations(false).resizable(false).skip_taskbar(true).always_on_top(true)
-                .visible(false).focused(false)
-                .on_navigation(|url| url.as_str() == "about:blank")
-                .build();
-            match result {
-                Ok(window) => NewWindowResponse::Create { window },
-                Err(error) => { eprintln!("Could not open note panel: {error}"); NewWindowResponse::Deny }
-            }
-        })
+        .on_new_window(move |url, features| note_panel::build(&panel_app, &panel_source, url, features))
         .title("付箋")
         .inner_size(note_size::STANDARD_WIDTH, note_size::STANDARD_HEIGHT)
         .min_inner_size(note_size::MIN_WIDTH, note_size::MIN_HEIGHT)
@@ -2676,6 +2661,7 @@ pub fn run() {
             note_shelf::minimize_note,
             note_shelf::minimized_notes,
             note_shelf::restore_minimized_note,
+            note_shelf::restore_minimized_screen,
             note_shelf::open_minimized_menu,
             select_note_branch,
             note_shelf::minimize_drag_selection,
