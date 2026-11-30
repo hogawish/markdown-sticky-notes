@@ -102,7 +102,13 @@
       <form method="dialog"><button type="submit" autofocus>閉じる</button></form>
     </div>
     <section id="marking-settings" class="image-cleanup" aria-labelledby="marking-title">
-      <h3 id="marking-title">マウスメニュー <kbd>Alt</kbd>＋右クリック</h3>
+      <h3 id="marking-title">マウスメニュー</h3>
+      <label for="marking-trigger">開き方</label>
+      <select id="marking-trigger">
+        <option value="alt-right">Alt＋右クリック</option>
+        <option value="middle">中ボタン長押し</option>
+        <option value="both">両方</option>
+      </select>
       <label for="marking-mode">方向数</label>
       <select id="marking-mode"><option value="4">4方向</option><option value="8">8方向</option></select>
       <div class="marking-assignments">
@@ -117,6 +123,17 @@
       </div>
       <button type="button">既定に戻す</button>
       <div role="status"></div>
+      <details id="shelf-marking-settings">
+        <summary>最小化バーの割り当て</summary>
+        <div class="marking-assignments">
+          <label>↑ 上 <select data-direction="up"></select></label>
+          <label>→ 右 <select data-direction="right"></select></label>
+          <label>↓ 下 <select data-direction="down"></select></label>
+          <label>← 左 <select data-direction="left"></select></label>
+        </div>
+        <button type="button">既定に戻す</button>
+        <div role="status"></div>
+      </details>
     </section>
     <section class="image-cleanup">
       <h3>ゴミ箱</h3>

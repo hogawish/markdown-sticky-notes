@@ -8,6 +8,8 @@ const PREFIX: &str = "minimized-notes-";
 const RESTORE_MENU: &str = "restore-minimized:";
 const CHANGED: &str = "sticky-minimized-notes";
 
+pub(super) fn is_shelf(label: &str) -> bool { label.starts_with(PREFIX) }
+
 #[derive(Clone)]
 struct Screen {
     label: String,
@@ -117,7 +119,10 @@ pub(super) async fn minimize_note(window: WebviewWindow, title: String, color: S
     dispatcher.run_on_main_thread(move || {
         let result = (|| {
             if app.get_webview_window(&screen.label).is_none() {
+                let panel_app = app.clone();
+                let panel_source = screen.label.clone();
                 WebviewWindowBuilder::new(&app, &screen.label, WebviewUrl::App("minimized-notes.html".into()))
+                    .on_new_window(move |url, features| note_panel::build(&panel_app, &panel_source, url, features))
                     .title("最小化した付箋")
                     .inner_size(172.0, 38.0)
                     .decorations(false).resizable(false).transparent(true).shadow(false)
@@ -147,7 +152,7 @@ pub(super) async fn minimize_note(window: WebviewWindow, title: String, color: S
 
 #[tauri::command]
 pub(super) fn minimized_notes(window: WebviewWindow) -> Result<Vec<Chip>, String> {
-    if !window.label().starts_with(PREFIX) { return Err("最小化した付箋の画面から操作してください".into()); }
+    if !is_shelf(window.label()) { return Err("最小化した付箋の画面から操作してください".into()); }
     Ok(chips(window.app_handle(), window.label()))
 }
 
@@ -186,16 +191,26 @@ pub(super) fn on_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
     let Some(screen) = event.id().as_ref().strip_prefix(RESTORE_MENU) else { return };
     let notes = chips(app, screen);
     let app = app.clone();
-    std::thread::spawn(move || {
-        let mut last = None;
-        for chip in notes {
-            match restore_note(&app, &chip.label, false) {
-                Ok(note) => last = Some(note),
-                Err(error) => eprintln!("Could not restore minimized note: {error}"),
-            }
+    std::thread::spawn(move || restore_screen(&app, notes));
+}
+
+#[tauri::command]
+pub(super) async fn restore_minimized_screen(window: WebviewWindow) -> Result<(), String> {
+    let notes = minimized_notes(window.clone())?;
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || restore_screen(&app, notes))
+        .await.map_err(|error| error.to_string())
+}
+
+fn restore_screen(app: &AppHandle, notes: Vec<Chip>) {
+    let mut last = None;
+    for chip in notes {
+        match restore_note(app, &chip.label, false) {
+            Ok(note) => last = Some(note),
+            Err(error) => eprintln!("Could not restore minimized note: {error}"),
         }
-        if let Some(note) = last { let _ = note.set_focus(); }
-    });
+    }
+    if let Some(note) = last { let _ = note.set_focus(); }
 }
 
 #[tauri::command]

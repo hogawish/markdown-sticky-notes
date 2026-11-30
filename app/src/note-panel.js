@@ -6,10 +6,11 @@ export function createNotePanel(invoke, onError) {
   let popup;
   let active;
   let opening;
+  let closing;
   let operations = Promise.resolve();
 
-  function native(command, args) {
-    operations = operations.catch(() => {}).then(() => invoke(command, args));
+  function native(command, args, shouldRun = () => true) {
+    operations = operations.catch(() => {}).then(() => shouldRun() ? invoke(command, args) : undefined);
     return operations;
   }
 
@@ -22,12 +23,24 @@ export function createNotePanel(invoke, onError) {
     const current = active;
     active = null;
     current.observer?.disconnect();
-    current.home.replaceWith(current.element);
-    for (const [extra, home] of current.extras) home.replaceWith(extra);
-    current.element.hidden = current.hidden;
-    if (current.popover !== null) current.element.setAttribute("popover", current.popover);
-    current.onClose?.();
-    if (hide) void native("hide_note_panel").catch(onError);
+    const restore = () => {
+      current.home.replaceWith(current.element);
+      for (const [extra, home] of current.extras) home.replaceWith(extra);
+      current.element.hidden = current.hidden;
+      if (current.popover !== null) current.element.setAttribute("popover", current.popover);
+      current.onClose?.();
+    };
+    if (current.centered && hide) {
+      // A queued native show may still be in flight. Keep its contents until
+      // Windows confirms the window is hidden so it cannot flash empty.
+      closing = native("hide_note_panel").catch(onError).finally(() => {
+        closing = undefined;
+        restore();
+      });
+    } else {
+      restore();
+      if (hide) void native("hide_note_panel").catch(onError);
+    }
   }
 
   async function dismiss({ hide = true } = {}) {
@@ -64,13 +77,14 @@ export function createNotePanel(invoke, onError) {
     });
     popup.addEventListener("blur", () => {
       const current = active;
-      if (!current?.shown) return;
+      if (!current || current.preview) return;
       // Chromium's own select/color picker may briefly hold focus.
       setTimeout(() => {
-        if (active === current && !doc.hasFocus() && !doc.querySelector("select:open, input:open")) {
+        if (active === current && !current.preview && performance.now() >= (current.dismissAfter ?? 0) &&
+            !doc.hasFocus() && !doc.querySelector("select:open, input:open")) {
           void dismiss().catch(onError);
         }
-      }, 40);
+      }, Math.max(40, (current.dismissAfter ?? 0) - performance.now() + 16));
     });
     doc.addEventListener("keydown", event => {
       if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 ||
@@ -87,26 +101,29 @@ export function createNotePanel(invoke, onError) {
   }
 
   function open(element, options) {
+    if (closing) return closing.then(() => open(element, options));
     if (opening) return opening.then(() => open(element, options));
-    if (!element.isConnected) return Promise.resolve();
+    if (!element.isConnected || options.isCurrent?.() === false) return Promise.resolve();
     if (isOpen(element)) {
       active.anchor = options.anchor;
+      active.preview = !!options.preview;
       return active.focus().catch(onError);
     }
     opening = mountPanel(element, options).finally(() => { opening = undefined; });
     return opening;
   }
 
-  async function mountPanel(element, { anchor, width = 252, extras = [], mount, onDismiss, onClose, centered }) {
+  async function mountPanel(element, { anchor, width = 252, extras = [], mount, onDismiss, onClose, centered, preview, isCurrent }) {
     try {
       if (active && !(await dismiss({hide: false}))) return;
       const doc = await childDocument();
+      if (isCurrent?.() === false) return;
       const home = document.createComment("付箋メニュー");
       element.before(home);
       const popover = element.getAttribute("popover");
       if (popover !== null) element.removeAttribute("popover");
       const current = {
-        element, home, popover, hidden: element.hidden, anchor, onDismiss, onClose,
+        element, home, popover, hidden: element.hidden, anchor, onDismiss, onClose, centered, preview: !!preview,
         extras: extras.map(extra => {
           const marker = document.createComment("確認");
           extra.before(marker);
@@ -121,17 +138,29 @@ export function createNotePanel(invoke, onError) {
       const position = focus => {
         if (active !== current) return Promise.resolve();
         const height = Math.ceil(element.getBoundingClientRect().height);
-        return native("show_note_panel", { x: Math.round(current.anchor.x), y: Math.round(current.anchor.y), width, height, focus, centered });
+        return native("show_note_panel", {
+          x: Math.round(current.anchor.x), y: Math.round(current.anchor.y), width, height, focus, centered, preview: current.preview,
+          pixelRatio: window.devicePixelRatio,
+        }, () => active === current);
       };
-      current.focus = () => position(true);
+      current.focus = () => {
+        // WebView2 can briefly return focus to the source window as the
+        // opening button and its capture are released.
+        if (centered && !current.preview) current.dismissAfter = performance.now() + 200;
+        return position(!current.preview);
+      };
       // Size the wrapping controls at the final width before the first paint.
       doc.body.style.width = width + "px";
-      await position(true);
+      const geometry = await current.focus();
       doc.body.style.width = "";
       if (active !== current) return;
-      current.shown = true;
-      current.observer = new ResizeObserver(() => { void position(false).catch(onError); });
-      current.observer.observe(element);
+      // Marking menus have fixed bounds. Resizing a shown preview can re-raise it
+      // while the release is promoting or closing it.
+      if (!centered) {
+        current.observer = new ResizeObserver(() => { void position(false).catch(onError); });
+        current.observer.observe(element);
+      }
+      return geometry;
     } catch (error) {
       close(element);
       onError(error);

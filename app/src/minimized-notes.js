@@ -1,9 +1,27 @@
 import { isDarkColor } from "./appearance.js";
+import { bindMarkingMenu } from "./marking-menu.js";
+import { createNotePanel } from "./note-panel.js";
 
 const { invoke } = window.__TAURI__.core;
 const notes = document.getElementById("notes");
+const shelfWindow = window.__TAURI__.window.getCurrentWindow();
+const menu = document.getElementById("marking-menu");
+const panel = createNotePanel(invoke, console.error);
+
+bindMarkingMenu({
+  document, window, menu, panel, storage: localStorage, shelf: true,
+  canOpen: event => !!event.target.closest("#notes button"),
+  available: action => action === "restore" || action === "list",
+  execute: action => void invoke(action === "restore" ? "restore_minimized_screen" : "open_list").catch(console.error),
+  trackPointer: ({x, y}, serial, input) => invoke("track_marking_pointer", {x, y, serial, input, pixelRatio: window.devicePixelRatio}),
+  listenMotion: callback => {
+    void shelfWindow.listen("sticky-marking-motion", ({payload}) => callback(payload)).catch(console.error);
+  },
+});
+await shelfWindow.listen("sticky-dismiss-note-panel", () => void panel.dismiss().catch(console.error));
 
 function render(chips) {
+  if (!chips.length) panel.close(menu);
   notes.replaceChildren(...chips.map(chip => {
     const button = document.createElement("button");
     button.type = "button";
@@ -33,5 +51,5 @@ notes.addEventListener("wheel", event => {
   notes.scrollLeft += event.deltaX || event.deltaY;
 }, { passive: false });
 
-await window.__TAURI__.window.getCurrentWindow().listen("sticky-minimized-notes", event => render(event.payload));
+await shelfWindow.listen("sticky-minimized-notes", event => render(event.payload));
 render(await invoke("minimized_notes"));
