@@ -118,6 +118,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
   let consumedButton;
   let displayedLayout;
   let serial = 0;
+  let popupRequest = 0;
   let usedAlt = false;
 
   function highlight(direction) {
@@ -179,7 +180,11 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     const action = current.layout[direction];
     const selected = available(action);
     if (!selected && current.button !== 1) {
-      void panel.open(menu, {anchor: current.anchor, width: 336, centered: true});
+      const request = ++popupRequest;
+      void panel.open(menu, {
+        anchor: current.anchor, width: 336, centered: true,
+        isCurrent: () => request === popupRequest,
+      });
       return;
     }
     panel.close(menu);
@@ -222,6 +227,14 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     });
   }
 
+  function completeMiddle(current) {
+    if (gesture !== current) return;
+    const dom = current.domRelease;
+    const position = dom && directionOf(dom[0], dom[1], current.layout.mode) ? dom : current.nativeRelease ?? dom;
+    if (position) buttonReleased(position[0], position[1], false);
+    else cancel();
+  }
+
   listenMotion(([serial, dx, dy]) => {
     // Use the local pointer while it is delivering motion. Screen coordinates
     // keep tracking alive when the pointer has left the WebView.
@@ -251,6 +264,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     // Windows can deliver the context menu event after the gesture is finished.
     // A new press starts a new right-click, independent of dispatch timing.
     consumedButton = undefined;
+    ++popupRequest;
     if (event.button === 0 && !gesture) panel.close(menu);
     const altRight = event.button === 2 && event.altKey;
     const middle = event.button === 1 && !event.altKey;
@@ -282,12 +296,10 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
       current.tracking = false;
       if (gesture !== current || current.altPhase) return;
       if (current.button === 1) {
-        const dom = current.domRelease;
-        const position = dom && directionOf(dom[0], dom[1], current.layout.mode) ? dom : release ?? dom;
-        if (position) buttonReleased(position[0], position[1], false);
-        // An early release can reach Windows before the queued WebView event.
-        // If that event never arrives, don't leave an untracked preview up.
-        else current.releaseTimer = window.setTimeout(() => { if (gesture === current) cancel(); }, 60);
+        current.nativeRelease = release;
+        if (current.domRelease || (current.lost && release)) completeMiddle(current);
+        // Windows can report release before WebView2 delivers its queued event.
+        else current.releaseTimer = window.setTimeout(() => completeMiddle(current), 60);
         return;
       }
       const position = release ?? current.domRelease;
@@ -313,8 +325,9 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     const position = [event.clientX - gesture.anchor.x, event.clientY - gesture.anchor.y];
     // For real middle-button input, keep the preview up until Windows
     // observes the physical release, even if WebView2 drops pointer capture.
-    if (gesture.button === 1 && event.isTrusted && gesture.tracking) {
+    if (gesture.button === 1 && event.isTrusted && (gesture.tracking || gesture.releaseTimer !== undefined)) {
       gesture.domRelease = [...position, false];
+      if (!gesture.tracking) completeMiddle(gesture);
       return;
     }
     // A local directional release is definitive. Wait for Windows when the
@@ -341,5 +354,8 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     gesture.altEnded = true;
     if (gesture.altPhase && (!gesture.tracking || directionOf(...gesture.position, gesture.layout.mode))) chooseDirection(...gesture.position);
   }, true);
-  window.addEventListener("blur", cancel);
+  window.addEventListener("blur", () => {
+    ++popupRequest;
+    cancel();
+  });
 }

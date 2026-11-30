@@ -54,6 +54,7 @@ test("a Windows release still selects once after the editor loses pointer captur
   }));
   let release, preview, motion, trigger, cancelUntracked;
   const opened = [];
+  let checkPopup;
   const menu = {hidden: true, style: {}, classList: {add() {}, remove() {}}, querySelectorAll: () => buttons};
   bindMarkingMenu({
     document: {addEventListener: (type, listener) => listeners.set(type, listener)},
@@ -68,7 +69,7 @@ test("a Windows release still selects once after the editor loses pointer captur
     },
     menu,
     panel: {
-      open: async (_menu, options) => { opened.push(options.preview); menu.hidden = false; },
+      open: async (_menu, options) => { opened.push(options.preview); checkPopup = options.isCurrent; menu.hidden = false; },
       close: () => { menu.hidden = true; },
     },
     storage: {getItem: () => JSON.stringify({mode: 8, trigger, "up-right": "list"})},
@@ -172,4 +173,20 @@ test("a Windows release still selects once after the editor loses pointer captur
   await new Promise(resolve => setImmediate(resolve));
   cancelUntracked();
   assert.equal(menu.hidden, true, "an untracked hold cannot leave a preview behind");
+
+  listeners.get("pointerdown")(middle);
+  release([0, 0, false]);
+  await new Promise(resolve => setImmediate(resolve));
+  listeners.get("pointerup")({...middle, type: "pointerup", isTrusted: true, clientX: 185, clientY: 0});
+  assert.deepEqual(actions, ["list", "list", "list", "list", "list", "list"], "late DOM motion survives a stationary native release");
+
+  trigger = "alt-right";
+  const right = {...middle, button: 2, altKey: true};
+  listeners.get("pointerdown")(right);
+  listeners.get("pointerup")({...right, type: "pointerup", altKey: false});
+  release([0, 0, false]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checkPopup(), true, "stationary Alt+right queues a clickable popup");
+  listeners.get("blur")();
+  assert.equal(checkPopup(), false, "switching apps invalidates the queued popup");
 });

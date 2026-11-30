@@ -107,7 +107,12 @@ export function createNotePanel(invoke, onError) {
     if (isOpen(element)) {
       active.anchor = options.anchor;
       active.preview = !!options.preview;
-      return active.focus().catch(onError);
+      active.isCurrent = options.isCurrent;
+      const current = active;
+      return current.focus().then(geometry => {
+        if (!geometry && active === current) close(element);
+        return geometry;
+      }).catch(onError);
     }
     opening = mountPanel(element, options).finally(() => { opening = undefined; });
     return opening;
@@ -123,7 +128,7 @@ export function createNotePanel(invoke, onError) {
       const popover = element.getAttribute("popover");
       if (popover !== null) element.removeAttribute("popover");
       const current = {
-        element, home, popover, hidden: element.hidden, anchor, onDismiss, onClose, centered, preview: !!preview,
+        element, home, popover, hidden: element.hidden, anchor, onDismiss, onClose, centered, isCurrent, preview: !!preview,
         extras: extras.map(extra => {
           const marker = document.createComment("確認");
           extra.before(marker);
@@ -141,7 +146,7 @@ export function createNotePanel(invoke, onError) {
         return native("show_note_panel", {
           x: Math.round(current.anchor.x), y: Math.round(current.anchor.y), width, height, focus, centered, preview: current.preview,
           pixelRatio: window.devicePixelRatio,
-        }, () => active === current);
+        }, () => active === current && current.isCurrent?.() !== false);
       };
       current.focus = () => {
         // WebView2 can briefly return focus to the source window as the
@@ -154,6 +159,10 @@ export function createNotePanel(invoke, onError) {
       const geometry = await current.focus();
       doc.body.style.width = "";
       if (active !== current) return;
+      if (!geometry) {
+        close(element);
+        return;
+      }
       // Marking menus have fixed bounds. Resizing a shown preview can re-raise it
       // while the release is promoting or closing it.
       if (!centered) {
