@@ -114,11 +114,11 @@ test("a Windows release still selects once after the editor loses pointer captur
   listeners.get("pointermove")({pointerId: 3, buttons: 0, clientX: 185, clientY: 0});
   assert.equal(armed.get("up-right"), true);
   listeners.get("keyup")({...eventMethods, key: "Alt"});
-  assert.deepEqual(actions, ["list", "list", "list"]);
-  assert.equal(menu.hidden, true);
+  assert.deepEqual(actions, ["list", "list"]);
   release([65, -60, false]);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(actions, ["list", "list", "list"]);
+  assert.equal(menu.hidden, true);
 
   let consumed = false;
   const context = {button: 2, altKey: false, preventDefault() { consumed = true; }, stopImmediatePropagation() {}};

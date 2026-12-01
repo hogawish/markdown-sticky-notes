@@ -21,24 +21,40 @@ struct Stable {
     positions: Positions,
 }
 
+struct ReturnNote {
+    original: Point,
+    displaced: Point,
+    parent: Option<String>,
+}
+
+struct ReturnLayout {
+    screens: Vec<Screen>,
+    notes: HashMap<String, ReturnNote>,
+}
+
 #[derive(Default)]
 struct State {
     stable: Option<Stable>,
-    previous: Vec<Stable>,
+    previous: Vec<ReturnLayout>,
     pending: Option<(Vec<Screen>, Instant)>,
     last_sample: Option<Instant>,
     applying: bool,
-    ignore_moves_until: Option<Instant>,
+    reconcile_until: Option<Instant>,
 }
 
 #[derive(Default)]
 pub(super) struct Recovery(Mutex<State>);
 
-pub(super) fn in_transition(app: &AppHandle) -> bool {
+pub(super) fn ignore_move(window: &tauri::Window, point: PhysicalPosition<i32>) -> bool {
+    let app = window.app_handle();
     let recovery = app.state::<Recovery>();
     let state = recovery.0.lock().unwrap();
-    state.pending.is_some() || state.applying ||
-        state.ignore_moves_until.is_some_and(|until| until > Instant::now())
+    if state.pending.is_some() || state.applying { return true; }
+    let reconcile = state.reconcile_until.is_some_and(|until| until > Instant::now());
+    drop(state);
+    // Discard stale notifications from the transition, but keep any fresh
+    // user move that matches the native position even during this interval.
+    reconcile && window.outer_position().is_ok_and(|actual| actual != point)
 }
 
 fn read_screens(app: &AppHandle) -> Option<Vec<Screen>> {
@@ -55,6 +71,27 @@ fn read_screens(app: &AppHandle) -> Option<Vec<Screen>> {
 
 fn positions(cfg: &Config) -> Positions {
     cfg.notes.iter().filter_map(|(path, note)| Some((path.clone(), (note.x?, note.y?)))).collect()
+}
+
+fn placement_root(cfg: &Config, open: &HashSet<String>, path: &str) -> Option<String> {
+    let mut seen = HashSet::new();
+    let mut current = path;
+    let mut root = None;
+    while seen.insert(current) {
+        let parent = cfg.notes.get(current)?.parent_note.as_deref();
+        if open.contains(current) {
+            root = Some(current.to_owned());
+            if parent.is_none_or(|parent| !open.contains(parent)) { break; }
+        }
+        let Some(parent) = parent else { break };
+        current = parent;
+    }
+    root
+}
+
+fn valid_return(cfg: &Config, before: &Positions, path: &str, entry: &ReturnNote) -> bool {
+    before.get(path) == Some(&entry.displaced) &&
+        cfg.notes.get(path).is_some_and(|note| note.attachment.is_none() && note.parent_note == entry.parent)
 }
 
 fn containing_screen(screens: &[Screen], (x, y): Point) -> usize {
@@ -84,6 +121,10 @@ fn desktop_destinations(
         let target = next.iter().find(|s| !source.name.is_empty() && s.name == source.name).unwrap_or(fallback);
         let from = source.area;
         let to = target.area;
+        if from == to {
+            destinations.extend(roots.into_iter().map(|(path, point)| (path.clone(), point)));
+            continue;
+        }
         let x_bounds = (to.x, to.x.saturating_add(to.w.saturating_sub(72).max(0)));
         let y_bounds = (to.y, to.y.saturating_add(to.h.saturating_sub(32).max(0)));
         let offset = |axis: fn(Point) -> i32, start: i32, (low, high): (i32, i32)| {
@@ -106,65 +147,112 @@ fn desktop_destinations(
     destinations
 }
 
-fn apply(app: &AppHandle, old: &Stable, screens: &[Screen], remembered: Option<&Positions>) {
+fn native_position(hwnd: usize) -> Option<Point> {
+    follow::rect(hwnd).map(|rect| (rect.left, rect.top))
+}
+
+fn move_window(hwnd: usize, destination: Point) -> Option<Point> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+    };
+    if native_position(hwnd) != Some(destination) {
+        let moved = unsafe {
+            SetWindowPos(hwnd as _, std::ptr::null_mut(), destination.0, destination.1, 0, 0,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSIZE | SWP_NOZORDER)
+        };
+        if moved == 0 {
+            eprintln!("Could not recover note position: {}", std::io::Error::last_os_error());
+        }
+    }
+    native_position(hwnd)
+}
+
+fn apply(app: &AppHandle, old: &Stable, screens: &[Screen], history: &mut Vec<ReturnLayout>) {
     let st = app.state::<AppState>();
     let labels = st.labels.lock().unwrap().clone();
-    let (moves, changed) = {
-        let mut cfg = st.cfg.lock().unwrap();
-        let mut current = positions(&cfg);
-        // Keep notes opened or created after the last sample as well.
-        for (path, xy) in &old.positions {
-            if current.contains_key(path) { current.insert(path.clone(), *xy); }
+    let live: HashMap<_, _> = labels.into_iter().filter_map(|(label, path)| {
+        let window = app.get_webview_window(&label)?;
+        let hwnd = window.hwnd().ok()?.0 as usize;
+        Some((path, (window, hwnd)))
+    }).collect();
+    let open: HashSet<_> = live.keys().cloned().collect();
+    let source = st.cfg.lock().unwrap().clone();
+    let mut before = positions(&source);
+    for (path, xy) in before.iter_mut() {
+        if let Some(saved) = old.positions.get(path) { *xy = *saved; }
+    }
+    let mut families = HashMap::<String, Vec<String>>::new();
+    for path in before.keys() {
+        if let Some(root) = placement_root(&source, &open, path) {
+            families.entry(root).or_default().push(path.clone());
         }
-        let mut families = HashMap::<String, Vec<String>>::new();
-        for path in labels.values() {
-            let root = note_parent::root(&cfg, path).unwrap_or_else(|| path.clone());
-            families.entry(root).or_default();
-        }
-        for path in current.keys() {
-            let root = note_parent::root(&cfg, path).unwrap_or_else(|| path.clone());
-            if let Some(family) = families.get_mut(&root) { family.push(path.clone()); }
-        }
-        let mut unattached = Positions::new();
-        let mut roots = Positions::new();
-        for root in families.keys() {
-            let Some(&xy) = current.get(root) else { continue };
-            if cfg.notes.get(root).is_some_and(|note| note.attachment.is_some()) {
-                if let Some(window) = app.get_webview_window(&label_for(root)) {
-                    if let Ok(position) = window.outer_position() {
-                        roots.insert(root.clone(), (position.x, position.y));
-                    }
-                }
-            } else {
-                unattached.insert(root.clone(), xy);
-            }
-        }
-        roots.extend(desktop_destinations(&unattached, &old.screens, screens, remembered));
-        let mut moves = Positions::new();
-        let mut changed = false;
-        for (root, members) in families {
-            let Some(&(x, y)) = roots.get(&root) else { continue };
-            let (old_x, old_y) = current[&root];
-            for path in members {
-                let (px, py) = current[&path];
-                let destination = (x.saturating_add(px.saturating_sub(old_x)), y.saturating_add(py.saturating_sub(old_y)));
-                let note = cfg.notes.get_mut(&path).unwrap();
-                changed |= (note.x, note.y) != (Some(destination.0), Some(destination.1));
-                (note.x, note.y) = (Some(destination.0), Some(destination.1));
-                moves.insert(path, destination);
-            }
-        }
-        (moves, changed)
+    }
+    let desktop: Positions = families.keys().filter_map(|root| {
+        (source.notes.get(root)?.attachment.is_none()).then_some((root.clone(), *before.get(root)?))
+    }).collect();
+    let remembered = if old.screens == screens {
+        desktop.clone()
+    } else {
+        history.iter().find(|layout| layout.screens == screens)
+            .into_iter().flat_map(|layout| layout.notes.iter())
+            .filter(|(path, entry)| desktop.contains_key(*path) && valid_return(&source, &before, path, entry))
+            .map(|(path, entry)| (path.clone(), entry.original)).collect()
     };
-    if changed { mark_dirty(&st); }
-    for (label, path) in labels {
-        let Some(&(x, y)) = moves.get(&path) else { continue };
-        if let Some(window) = app.get_webview_window(&label) {
-            if !window.outer_position().is_ok_and(|p| (p.x, p.y) == (x, y)) {
-                let _ = window.set_position(PhysicalPosition::new(x, y));
-            }
-            let _ = window.emit("sticky-display-layout", ());
+    let destinations = desktop_destinations(&desktop, &old.screens, screens, Some(&remembered));
+    let mut measured = Positions::new();
+    for (root, members) in families {
+        let Some(&(old_x, old_y)) = before.get(&root) else { continue };
+        let hwnd = live[&root].1;
+        let position = match destinations.get(&root) {
+            Some(&destination) => move_window(hwnd, destination),
+            None => native_position(hwnd),
+        };
+        let Some((x, y)) = position else { continue };
+        measured.insert(root.clone(), (x, y));
+        for path in members.into_iter().filter(|path| *path != root) {
+            let (px, py) = before[&path];
+            let destination = (x.saturating_add(px.saturating_sub(old_x)), y.saturating_add(py.saturating_sub(old_y)));
+            let position = match live.get(&path) {
+                Some((_, hwnd)) => move_window(*hwnd, destination),
+                None => Some(destination),
+            };
+            if let Some(position) = position { measured.insert(path, position); }
         }
+    }
+    let mut changed = false;
+    let mut cfg = st.cfg.lock().unwrap();
+    measured.retain(|path, point| {
+        let (x, y) = *point;
+        let Some(note) = cfg.notes.get_mut(path) else { return false };
+        let old = &source.notes[path];
+        if note.parent_note != old.parent_note || note.attachment.is_some() != old.attachment.is_some() {
+            return false;
+        }
+        changed |= (note.x, note.y) != (Some(x), Some(y));
+        (note.x, note.y) = (Some(x), Some(y));
+        true
+    });
+    drop(cfg);
+    if changed { mark_dirty(&st); }
+    for (window, _) in live.values() { let _ = window.emit("sticky-display-layout", ()); }
+
+    history.retain(|layout| layout.screens != old.screens && layout.screens != screens);
+    for layout in history.iter_mut() {
+        layout.notes.retain(|path, entry| {
+            if !desktop.contains_key(path) || !valid_return(&source, &before, path, entry) { return false; }
+            let Some(&actual) = measured.get(path) else { return false };
+            entry.displaced = actual;
+            true
+        });
+    }
+    if old.screens != screens {
+        let notes = desktop.into_iter().filter_map(|(path, original)| {
+            let displaced = *measured.get(&path)?;
+            let parent = source.notes[&path].parent_note.clone();
+            (original != displaced).then_some((path, ReturnNote { original, displaced, parent }))
+        }).collect();
+        history.push(ReturnLayout { screens: old.screens.clone(), notes });
+        if history.len() > MAX_LAYOUTS { history.remove(0); }
     }
 }
 
@@ -182,9 +270,9 @@ pub(super) fn observe(app: &AppHandle, st: &AppState) -> bool {
         }
         return state.pending.is_some() || state.applying;
     };
-    let (old, remembered) = {
+    let (old, mut history) = {
         let mut state = recovery.0.lock().unwrap();
-        if state.applying || state.ignore_moves_until.is_some_and(|until| until > now) { return true; }
+        if state.applying { return true; }
         if state.stable.is_none() {
             state.stable = Some(Stable { screens, positions: positions(&st.cfg.lock().unwrap()) });
             state.last_sample = Some(now);
@@ -210,26 +298,19 @@ pub(super) fn observe(app: &AppHandle, st: &AppState) -> bool {
         state.applying = true;
         state.pending = None;
         let old = state.stable.take().unwrap();
-        let remembered = if old.screens == screens {
-            Some(old.positions.clone())
-        } else {
-            state.previous.iter().rev().find(|layout| layout.screens == screens).map(|layout| layout.positions.clone())
-        };
-        (old, remembered)
+        (old, std::mem::take(&mut state.previous))
     };
     let app = app.clone();
     let dispatch = app.clone();
     if dispatch.run_on_main_thread(move || {
-        apply(&app, &old, &screens, remembered.as_ref());
+        apply(&app, &old, &screens, &mut history);
         let recovered = positions(&app.state::<AppState>().cfg.lock().unwrap());
         let recovery = app.state::<Recovery>();
         let mut state = recovery.0.lock().unwrap();
-        state.previous.retain(|layout| layout.screens != old.screens);
-        state.previous.push(old);
-        if state.previous.len() > MAX_LAYOUTS { state.previous.remove(0); }
+        state.previous = history;
         state.stable = Some(Stable { screens, positions: recovered });
         state.applying = false;
-        state.ignore_moves_until = Some(Instant::now() + SAMPLE_INTERVAL);
+        state.reconcile_until = Some(Instant::now() + SAMPLE_INTERVAL);
     }).is_err() {
         recovery.0.lock().unwrap().applying = false;
     }
@@ -264,5 +345,31 @@ mod tests {
         let mapped = desktop_destinations(&before, &previous, &next, None);
         assert_eq!(mapped["a"], (1700, 200));
         assert_eq!(mapped["b"], before["b"]);
+    }
+
+    #[test]
+    fn an_open_child_with_a_closed_parent_forms_its_own_placement_branch() {
+        let mut cfg = Config::default();
+        cfg.notes.insert("parent".into(), NoteState::default());
+        cfg.notes.insert("child".into(), NoteState { parent_note: Some("parent".into()), ..Default::default() });
+        cfg.notes.insert("grandchild".into(), NoteState { parent_note: Some("child".into()), ..Default::default() });
+        let open = HashSet::from(["child".into(), "grandchild".into()]);
+        assert_eq!(placement_root(&cfg, &open, "child").as_deref(), Some("child"));
+        assert_eq!(placement_root(&cfg, &open, "grandchild").as_deref(), Some("child"));
+        assert_eq!(cfg.notes["child"].parent_note.as_deref(), Some("parent"));
+    }
+
+    #[test]
+    fn moving_or_reparenting_a_displaced_note_retires_its_return_position() {
+        let mut cfg = Config::default();
+        cfg.notes.insert("note".into(), NoteState::default());
+        let record = ReturnNote { original: (1900, 200), displaced: (800, 200), parent: None };
+        let mut positions = Positions::from([("note".into(), record.displaced)]);
+        assert!(valid_return(&cfg, &positions, "note", &record));
+        positions.insert("note".into(), (810, 200));
+        assert!(!valid_return(&cfg, &positions, "note", &record));
+        positions.insert("note".into(), record.displaced);
+        cfg.notes.get_mut("note").unwrap().parent_note = Some("parent".into());
+        assert!(!valid_return(&cfg, &positions, "note", &record));
     }
 }

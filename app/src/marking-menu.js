@@ -333,7 +333,13 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     consume(event);
     if (!gesture) return;
     gesture.altEnded = true;
-    if (gesture.altPhase) chooseDirection(...gesture.position);
+    if (gesture.altPhase) {
+      const current = gesture;
+      if (!current.tracking) chooseDirection(...current.position);
+      else current.releaseTimer = window.setTimeout(() => {
+        if (gesture === current) chooseDirection(...current.position);
+      }, 60);
+    }
   }, true);
   window.addEventListener("blur", cancel);
 }
