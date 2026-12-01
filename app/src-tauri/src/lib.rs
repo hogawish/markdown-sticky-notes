@@ -2473,7 +2473,7 @@ pub fn run() {
                     }
                 }
                 WindowEvent::Moved(p) if p.x > -30000 && p.y > -30000 => {
-                    if note_displays::ignore_move(window, *p) { return; }
+                    if note_displays::ignore_move(window, &path, *p) { return; }
                     let selected=st.drag_group.lock().unwrap().members.clone();
                     let independent=if selected.contains(&label){
                         let labels=st.labels.lock().unwrap();selected.iter().filter_map(|label|labels.get(label).cloned()).collect()

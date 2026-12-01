@@ -56,7 +56,7 @@ fn display_metrics() -> [i32; 5] {
         .map(|metric| unsafe { GetSystemMetrics(metric) })
 }
 
-pub(super) fn ignore_move(window: &tauri::Window, point: PhysicalPosition<i32>) -> bool {
+pub(super) fn ignore_move(window: &tauri::Window, path: &str, point: PhysicalPosition<i32>) -> bool {
     let app = window.app_handle();
     let recovery = app.state::<Recovery>();
     let mut state = recovery.0.lock().unwrap();
@@ -66,12 +66,19 @@ pub(super) fn ignore_move(window: &tauri::Window, point: PhysicalPosition<i32>) 
         state.pending = Some((Vec::new(), Instant::now()));
     }
     let settling = state.pending.is_some();
+    let continuing_drag = state.manual.contains(path);
     let reconcile = state.reconcile_until.is_some_and(|until| until > Instant::now());
     drop(state);
-    if settling {
-        // Preserve a deliberate foreground drag even while displays settle.
-        let dragging = follow::primary_button_down() &&
-            window.hwnd().is_ok_and(|hwnd| hwnd.0 as usize == follow::foreground());
+    if settling && !continuing_drag {
+        // Group drag followers never take focus, but their moves are deliberate too.
+        let dragging = follow::primary_button_down() && {
+            let foreground = follow::foreground();
+            let is_foreground = window.hwnd().is_ok_and(|hwnd| hwnd.0 as usize == foreground);
+            let selected = app.state::<AppState>().drag_group.lock().unwrap().members.clone();
+            is_foreground || (selected.iter().any(|label| label == window.label()) &&
+                selected.iter().any(|label| app.get_webview_window(label)
+                    .and_then(|note| note.hwnd().ok()).is_some_and(|hwnd| hwnd.0 as usize == foreground)))
+        };
         if !dragging { return true; }
     }
     // Discard stale notifications from the transition, but keep any fresh
@@ -235,8 +242,11 @@ fn apply(app: &AppHandle, old: &Stable, screens: &[Screen], history: &mut Vec<Re
     let desktop: Positions = families.keys().filter_map(|root| {
         (source.notes.get(root)?.attachment.is_none()).then_some((root.clone(), *before.get(root)?))
     }).collect();
-    let restorable: HashSet<_> = families.iter().filter(|(root, _)| desktop.contains_key(*root))
-        .flat_map(|(_, members)| members.iter().filter(|path| open.contains(*path)).cloned()).collect();
+    let restorable: HashSet<_> = families.iter().flat_map(|(root, members)| {
+        let is_desktop_root = desktop.contains_key(root);
+        let open = &open;
+        members.iter().filter(move |path| open.contains(*path) && (*path != root || is_desktop_root)).cloned()
+    }).collect();
     let mut remembered = if old.screens == screens {
         before.iter().filter(|(path, _)| restorable.contains(*path))
             .map(|(path, &xy)| (path.clone(), xy)).collect::<Positions>()
@@ -349,7 +359,8 @@ pub(super) fn observe(app: &AppHandle, st: &AppState) -> bool {
         }
         match &state.pending {
             Some((candidate, since)) if *candidate == screens => {
-                if now.duration_since(*since) < DISPLAY_SETTLE { return true; }
+                if now.duration_since(*since) < DISPLAY_SETTLE ||
+                    (!state.manual.is_empty() && follow::primary_button_down()) { return true; }
             }
             _ => {
                 state.pending = Some((screens, now));
