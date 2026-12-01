@@ -74,9 +74,9 @@ function build(view) {
   const { state } = view;
   if (!state.facet(livePreviewFlag)) return { deco: Decoration.none, atomic: Decoration.none };
 
-  // カーソル(選択の両端)がある行は、記号を出す
+  // 編集中だけカーソルや選択の端がある行の記号を出す。
   const active = new Set();
-  if (!state.readOnly) {
+  if (!state.readOnly && view.hasFocus) {
     for (const r of state.selection.ranges) {
       active.add(state.doc.lineAt(r.from).number);
       active.add(state.doc.lineAt(r.to).number);
@@ -228,7 +228,7 @@ export const livePreview = ViewPlugin.fromClass(
     }
     update(u) {
       if (
-        u.docChanged || u.viewportChanged || u.selectionSet ||
+        u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged ||
         syntaxTree(u.startState) !== syntaxTree(u.state) ||
         u.transactions.some((tr) => tr.reconfigured)
       ) {

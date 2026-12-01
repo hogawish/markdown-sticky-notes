@@ -448,6 +448,12 @@ export function createEditor(parent, { onChange, onFolds, placeholderText, onLin
         drawSelection(),
         Prec.highest(keymap.of([{ key: "Enter", run: exitEmptyListItem }])),
         keymap.of([
+          { key: "Escape", run: v => {
+            if (v.composing || v.state.selection.ranges.every(range => range.empty)) return false;
+            v.dispatch({selection: {anchor: v.state.selection.main.head}});
+            v.contentDOM.blur();
+            return true;
+          }},
           { key: "Mod-Shift-z", run: redo, preventDefault: true },
           { key: "Mod-b", run: (v) => { toggleWrap(v, "**"); return true; } },
           { key: "Mod-i", run: (v) => { toggleWrap(v, "*"); return true; } },

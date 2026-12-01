@@ -12,6 +12,9 @@ const markingActions = {
   selectBranch: "子孫ごと選択",
   minimizeSelection: "選択を一括最小化",
   minimizeBranch: "子孫ごと最小化",
+  archive: "アーカイブ",
+  trash: "ゴミ箱へ移動",
+  shortcuts: "ショートカット一覧",
 };
 const defaults = {
   mode: 4,
@@ -116,9 +119,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
   const buttons = [...menu.querySelectorAll("button[data-direction]")];
   let gesture;
   let consumedButton;
-  let displayedLayout;
   let serial = 0;
-  let popupRequest = 0;
   let usedAlt = false;
 
   function highlight(direction) {
@@ -126,7 +127,6 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
   }
 
   function render(current) {
-    displayedLayout = current.layout;
     for (const button of buttons) {
       const direction = button.dataset.direction;
       const action = current.layout[direction];
@@ -178,17 +178,8 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     const direction = selectionAt(gesture, dx, dy);
     const current = finish();
     const action = current.layout[direction];
-    const selected = available(action);
-    if (!selected && current.button !== 1) {
-      const request = ++popupRequest;
-      void panel.open(menu, {
-        anchor: current.anchor, width: 336, centered: true,
-        isCurrent: () => request === popupRequest,
-      });
-      return;
-    }
     panel.close(menu);
-    if (selected) execute(action);
+    if (available(action)) execute(action);
   }
 
   function showPreview(current) {
@@ -206,7 +197,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
 
   function buttonReleased(dx, dy, altDown) {
     const current = gesture;
-    if (!altDown || directionOf(dx, dy, current.layout.mode)) {
+    if (!altDown) {
       chooseDirection(dx, dy);
       return;
     }
@@ -241,14 +232,6 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     if (gesture?.serial === serial && Date.now() - (gesture.lastLocalMotion ?? 0) >= 80) point(gesture, dx, dy);
   });
 
-  for (const button of buttons) button.addEventListener("click", () => {
-    if (gesture || !displayedLayout) return;
-    const action = displayedLayout[button.dataset.direction];
-    if (!available(action)) return;
-    panel.close(menu);
-    execute(action);
-  });
-
   const consume = event => {
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -264,8 +247,6 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     // Windows can deliver the context menu event after the gesture is finished.
     // A new press starts a new right-click, independent of dispatch timing.
     consumedButton = undefined;
-    ++popupRequest;
-    if (event.button === 0 && !gesture) panel.close(menu);
     const altRight = event.button === 2 && event.altKey;
     const middle = event.button === 1 && !event.altKey;
     if ((!altRight && !middle) || event.isPrimary === false ||
@@ -352,10 +333,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     consume(event);
     if (!gesture) return;
     gesture.altEnded = true;
-    if (gesture.altPhase && (!gesture.tracking || directionOf(...gesture.position, gesture.layout.mode))) chooseDirection(...gesture.position);
+    if (gesture.altPhase) chooseDirection(...gesture.position);
   }, true);
-  window.addEventListener("blur", () => {
-    ++popupRequest;
-    cancel();
-  });
+  window.addEventListener("blur", cancel);
 }
