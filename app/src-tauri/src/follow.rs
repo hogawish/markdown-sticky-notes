@@ -301,25 +301,45 @@ pub fn arrange_note(hwnd: usize, x: i32, y: i32) {
     }
 }
 
+static ACTIVE_DRAGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+struct ActiveDrag;
+impl ActiveDrag {
+    fn start() -> Self {
+        ACTIVE_DRAGS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self
+    }
+}
+impl Drop for ActiveDrag {
+    fn drop(&mut self) { ACTIVE_DRAGS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst); }
+}
+
+pub fn drag_in_progress() -> bool { ACTIVE_DRAGS.load(std::sync::atomic::Ordering::SeqCst) != 0 }
+
 pub fn drag_together(leader: usize, followers: Vec<usize>) {
     let Some(origin) = rect(leader) else { return };
     let followers = followers.into_iter().filter_map(|hwnd| rect(hwnd).map(|r| (hwnd, r)))
         .collect::<Vec<_>>();
+    let active = ActiveDrag::start();
     std::thread::spawn(move || {
+        let _active = active;
         let mut previous = (0, 0);
+        let mut moved = false;
         loop {
             let pressed = primary_button_down();
             let Some(current) = rect(leader) else { break };
             let delta = (current.left - origin.left, current.top - origin.top);
-            if delta != previous {
+            if delta != previous || (!pressed && moved) {
+                let async_move = if pressed { SWP_ASYNCWINDOWPOS } else { 0 };
                 for (hwnd, original) in &followers {
                     unsafe {
                         SetWindowPos(*hwnd as HWND, std::ptr::null_mut(),
                             original.left + delta.0, original.top + delta.1, 0, 0,
-                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | async_move);
                     }
                 }
                 previous = delta;
+                moved = true;
             }
             if !pressed { break; }
             std::thread::sleep(std::time::Duration::from_millis(16));
@@ -330,7 +350,9 @@ pub fn drag_together(leader: usize, followers: Vec<usize>) {
 /// The WebView owns the mouse press for a body drag. Move the note from the
 /// physical cursor position without entering Windows' caption-drag loop.
 pub fn drag_with_cursor(leader: usize, followers: Vec<usize>) {
+    let active = ActiveDrag::start();
     std::thread::spawn(move || {
+        let _active = active;
         move_with_cursor(leader, followers, || {
             if !primary_button_down() { return None; }
             let mut cursor = POINT::default();
@@ -346,6 +368,7 @@ fn move_with_cursor(leader: usize, followers: Vec<usize>, mut sample: impl FnMut
         .filter_map(|hwnd| rect(hwnd).map(|bounds| (hwnd, bounds))).collect();
     if windows.first().map(|(hwnd, _)| *hwnd) != Some(leader) { return; }
     let mut previous = (0, 0);
+    let mut moved = false;
     while let Some(cursor) = sample() {
         if unsafe { IsWindow(leader as HWND) } == 0 { break; }
         let delta = (cursor.x.saturating_sub(anchor.x), cursor.y.saturating_sub(anchor.y));
@@ -358,8 +381,20 @@ fn move_with_cursor(leader: usize, followers: Vec<usize>, mut sample: impl FnMut
                 }
             }
             previous = delta;
+            moved = true;
         }
         std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+    if moved {
+        // Flush the last queued asynchronous move before recovery can sample
+        // the final positions of this drag.
+        for (hwnd, bounds) in windows {
+            unsafe {
+                SetWindowPos(hwnd as HWND, std::ptr::null_mut(),
+                    bounds.left.saturating_add(previous.0), bounds.top.saturating_add(previous.1), 0, 0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
+        }
     }
 }
 

@@ -609,6 +609,9 @@ bindArchiveButton(archiveBtn, () => {
 });
 window.addEventListener("blur", cancelArchive);
 document.addEventListener("keydown", event => { if (event.key === "Escape") cancelArchive(); });
+window.__TAURI__.window.getCurrentWindow().listen("sticky-display-layout", () => {
+  requestAnimationFrame(() => ed.view.requestMeasure());
+}).catch(error => console.error(error));
 window.__TAURI__.window.getCurrentWindow().listen("sticky-archive-request", event => archiveSafely(event.payload))
   .catch(error => setStatus("アーカイブ操作の準備に失敗しました: " + error));
 
@@ -807,7 +810,8 @@ function renderArrangement() {
 }
 const markingButtons = {pin: "pin", tab: "return-tab", minimize: "minimize", list: "open-list",
   color: "color", duplicate: "duplicate-note", layers: "layer-order-open", size: "reset-note-size",
-  selectBranch: "select-note-branch", minimizeSelection: "minimize-selected"};
+  selectBranch: "select-note-branch", minimizeSelection: "minimize-selected",
+  trash: "trash", shortcuts: "open-shortcuts"};
 const hasDragSelection = () => document.body.classList.contains("drag-selected");
 async function manageBranch(action) {
   panel.close(arrangeMenu);
@@ -822,10 +826,14 @@ bindMarkingMenu({
   document, window, menu: $("marking-menu"), panel, storage: localStorage,
   canOpen: event => !!note && !closing && !attachmentAction &&
     !event.target.closest("input, textarea, select, dialog, [popover]"),
-  available: action => action === "minimizeBranch" || (Object.hasOwn(markingButtons, action) &&
+  available: action => action === "minimizeBranch" || (action === "archive" && !archived) || (Object.hasOwn(markingButtons, action) &&
     !$(markingButtons[action]).disabled && (action !== "tab" || !!currentTabLink) &&
     (action !== "minimizeSelection" || hasDragSelection())),
-  execute: action => action === "minimizeBranch" ? manageBranch(action) : $(markingButtons[action]).click(),
+  execute: action => {
+    if (action === "archive") return archiveSafely(true);
+    if (action === "minimizeBranch") return manageBranch(action);
+    $(markingButtons[action]).click();
+  },
   trackPointer: ({x, y}, serial, input) => invoke("track_marking_pointer", {x, y, serial, input, pixelRatio: window.devicePixelRatio}),
   listenMotion: callback => {
     void window.__TAURI__.window.getCurrentWindow().listen("sticky-marking-motion", ({payload}) => callback(payload))
@@ -914,7 +922,8 @@ $("arrange-apply").addEventListener("click", async () => {
   } catch (error) { setStatus(String(error)); }
 });
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && document.body.classList.contains("drag-selected")) void selectForDrag(false);
+  if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing &&
+      document.body.classList.contains("drag-selected")) void selectForDrag(false);
 });
 document.addEventListener("mousedown", event => {
   if (event.button !== 0 || event.shiftKey || !isDragSurface(event.target)) return;

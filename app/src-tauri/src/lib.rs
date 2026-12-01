@@ -44,6 +44,7 @@ mod placement_feedback;
 mod note_shelf;
 mod note_panel;
 mod note_size;
+mod note_displays;
 mod folder_move;
 mod folder_identity;
 mod folder_merge;
@@ -2276,6 +2277,10 @@ fn start_following(app: AppHandle) {
             // the existing sampling interval when no activation occurs.
             let _=foreground_events.recv_timeout(Duration::from_millis(120));
             let st = app.state::<AppState>();
+            if note_displays::observe(&app, &st) {
+                previous.clear();
+                continue;
+            }
             let labels = st.labels.lock().unwrap().clone();
             note_size::recover_due(&app, &st);
             note_parent::release_hold(&app,&st);
@@ -2468,6 +2473,7 @@ pub fn run() {
                     }
                 }
                 WindowEvent::Moved(p) if p.x > -30000 && p.y > -30000 => {
+                    if note_displays::ignore_move(window, &path, *p) { return; }
                     let selected=st.drag_group.lock().unwrap().members.clone();
                     let independent=if selected.contains(&label){
                         let labels=st.labels.lock().unwrap();selected.iter().filter_map(|label|labels.get(label).cloned()).collect()
@@ -2476,6 +2482,7 @@ pub fn run() {
                     let children=if independent.is_empty(){note_parent::moved(&mut c,&path,p.x,p.y)}
                         else{note_parent::moved_excluding(&mut c,&path,p.x,p.y,&independent)};
                     drop(c);
+                    note_displays::record_move(app, &path, (p.x, p.y), &children);
                     for (child,x,y) in children {
                         if let Some(note)=app.get_webview_window(&label_for(&child)) {let _=note.set_position(PhysicalPosition::new(x,y));}
                     }
@@ -2520,6 +2527,7 @@ pub fn run() {
 
             app.manage(note_shelf::Shelf::default());
             app.manage(note_size::Recovery::default());
+            app.manage(note_displays::Recovery::default());
             // 設定の書き出し(動かしている間は、まとめて2秒おき)
             if let Err(error)=placement_feedback::setup(app.handle()){eprintln!("Could not prepare placement feedback: {error}");}
             start_following(app.handle().clone());
