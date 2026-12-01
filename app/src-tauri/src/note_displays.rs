@@ -71,13 +71,22 @@ pub(super) fn ignore_move(window: &tauri::Window, path: &str, point: PhysicalPos
     drop(state);
     if settling && !continuing_drag {
         // Group drag followers never take focus, but their moves are deliberate too.
-        let dragging = follow::primary_button_down() && {
+        let dragging = (follow::drag_in_progress() || follow::primary_button_down()) && {
             let foreground = follow::foreground();
             let is_foreground = window.hwnd().is_ok_and(|hwnd| hwnd.0 as usize == foreground);
             let selected = app.state::<AppState>().drag_group.lock().unwrap().members.clone();
-            is_foreground || (selected.iter().any(|label| label == window.label()) &&
+            let group_dragging = follow::drag_in_progress() &&
                 selected.iter().any(|label| app.get_webview_window(label)
-                    .and_then(|note| note.hwnd().ok()).is_some_and(|hwnd| hwnd.0 as usize == foreground)))
+                    .and_then(|note| note.hwnd().ok()).is_some_and(|hwnd| hwnd.0 as usize == foreground));
+            if group_dragging {
+                let app_state = app.state::<AppState>();
+                let paths: Vec<_> = {
+                    let labels = app_state.labels.lock().unwrap();
+                    selected.iter().filter_map(|label| labels.get(label).cloned()).collect()
+                };
+                recovery.0.lock().unwrap().manual.extend(paths);
+            }
+            is_foreground || (group_dragging && selected.iter().any(|label| label == window.label()))
         };
         if !dragging { return true; }
     }
@@ -232,6 +241,9 @@ fn apply(app: &AppHandle, old: &Stable, screens: &[Screen], history: &mut Vec<Re
     let mut before = positions(&source);
     for (path, xy) in before.iter_mut() {
         if let Some(saved) = old.positions.get(path) { *xy = *saved; }
+        if manual.contains(path) {
+            if let Some(actual) = live.get(path).and_then(|(_, hwnd)| native_position(*hwnd)) { *xy = actual; }
+        }
     }
     let mut families = HashMap::<String, Vec<String>>::new();
     for path in before.keys() {
@@ -359,7 +371,7 @@ pub(super) fn observe(app: &AppHandle, st: &AppState) -> bool {
         }
         match &state.pending {
             Some((candidate, since)) if *candidate == screens => {
-                if now.duration_since(*since) < DISPLAY_SETTLE ||
+                if now.duration_since(*since) < DISPLAY_SETTLE || follow::drag_in_progress() ||
                     (!state.manual.is_empty() && follow::primary_button_down()) { return true; }
             }
             _ => {
