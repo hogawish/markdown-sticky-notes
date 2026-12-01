@@ -2482,6 +2482,7 @@ pub fn run() {
                     let children=if independent.is_empty(){note_parent::moved(&mut c,&path,p.x,p.y)}
                         else{note_parent::moved_excluding(&mut c,&path,p.x,p.y,&independent)};
                     drop(c);
+                    note_displays::record_move(app, &path, (p.x, p.y), &children);
                     for (child,x,y) in children {
                         if let Some(note)=app.get_webview_window(&label_for(&child)) {let _=note.set_position(PhysicalPosition::new(x,y));}
                     }

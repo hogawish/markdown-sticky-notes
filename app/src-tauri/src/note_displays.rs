@@ -40,21 +40,55 @@ struct State {
     last_sample: Option<Instant>,
     applying: bool,
     reconcile_until: Option<Instant>,
+    metrics: Option<[i32; 5]>,
+    manual: HashSet<String>,
 }
 
 #[derive(Default)]
 pub(super) struct Recovery(Mutex<State>);
 
+fn display_metrics() -> [i32; 5] {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CMONITORS, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    };
+    [SM_CMONITORS, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN]
+        .map(|metric| unsafe { GetSystemMetrics(metric) })
+}
+
 pub(super) fn ignore_move(window: &tauri::Window, point: PhysicalPosition<i32>) -> bool {
     let app = window.app_handle();
     let recovery = app.state::<Recovery>();
-    let state = recovery.0.lock().unwrap();
-    if state.pending.is_some() || state.applying { return true; }
+    let mut state = recovery.0.lock().unwrap();
+    if state.applying { return true; }
+    if state.pending.is_none() && state.metrics.is_some_and(|old| old != display_metrics()) {
+        // Windows can move notes before the next display polling tick.
+        state.pending = Some((Vec::new(), Instant::now()));
+    }
+    let settling = state.pending.is_some();
     let reconcile = state.reconcile_until.is_some_and(|until| until > Instant::now());
     drop(state);
+    if settling {
+        // Preserve a deliberate foreground drag even while displays settle.
+        let dragging = follow::primary_button_down() &&
+            window.hwnd().is_ok_and(|hwnd| hwnd.0 as usize == follow::foreground());
+        if !dragging { return true; }
+    }
     // Discard stale notifications from the transition, but keep any fresh
     // user move that matches the native position even during this interval.
-    reconcile && window.outer_position().is_ok_and(|actual| actual != point)
+    (settling || reconcile) && window.outer_position().is_ok_and(|actual| actual != point)
+}
+
+pub(super) fn record_move(app: &AppHandle, path: &str, point: Point, descendants: &[(String, i32, i32)]) {
+    let recovery = app.state::<Recovery>();
+    let mut state = recovery.0.lock().unwrap();
+    let moves = std::iter::once((path, point)).chain(descendants.iter().map(|(path, x, y)| (path.as_str(), (*x, *y))));
+    for (path, point) in moves {
+        let Some(stable) = state.stable.as_mut() else { continue };
+        if stable.positions.insert(path.into(), point) == Some(point) { continue; }
+        for layout in &mut state.previous { layout.notes.remove(path); }
+        if state.pending.is_some() { state.manual.insert(path.into()); }
+    }
 }
 
 fn read_screens(app: &AppHandle) -> Option<Vec<Screen>> {
@@ -101,6 +135,17 @@ fn containing_screen(screens: &[Screen], (x, y): Point) -> usize {
         let dy = i64::from(y) - i64::from(y.clamp(r.y, r.y.saturating_add(r.h)));
         dx.unsigned_abs() + dy.unsigned_abs()
     }).map(|(index, _)| index).unwrap_or_default()
+}
+
+fn reachable_title(screens: &[Screen], (x, y): Point) -> Point {
+    let clip = |screen: &Screen| {
+        let r = screen.area;
+        (x.clamp(r.x, r.x.saturating_add(r.w.saturating_sub(72).max(0))),
+            y.clamp(r.y, r.y.saturating_add(r.h.saturating_sub(32).max(0))))
+    };
+    screens.iter().map(clip).min_by_key(|&(px, py)| {
+        i64::from(x).abs_diff(i64::from(px)) + i64::from(y).abs_diff(i64::from(py))
+    }).unwrap_or((x, y))
 }
 
 fn desktop_destinations(
@@ -167,7 +212,7 @@ fn move_window(hwnd: usize, destination: Point) -> Option<Point> {
     native_position(hwnd)
 }
 
-fn apply(app: &AppHandle, old: &Stable, screens: &[Screen], history: &mut Vec<ReturnLayout>) {
+fn apply(app: &AppHandle, old: &Stable, screens: &[Screen], history: &mut Vec<ReturnLayout>, manual: &HashSet<String>) {
     let st = app.state::<AppState>();
     let labels = st.labels.lock().unwrap().clone();
     let live: HashMap<_, _> = labels.into_iter().filter_map(|(label, path)| {
@@ -190,14 +235,20 @@ fn apply(app: &AppHandle, old: &Stable, screens: &[Screen], history: &mut Vec<Re
     let desktop: Positions = families.keys().filter_map(|root| {
         (source.notes.get(root)?.attachment.is_none()).then_some((root.clone(), *before.get(root)?))
     }).collect();
-    let remembered = if old.screens == screens {
-        desktop.clone()
+    let restorable: HashSet<_> = families.iter().filter(|(root, _)| desktop.contains_key(*root))
+        .flat_map(|(_, members)| members.iter().filter(|path| open.contains(*path)).cloned()).collect();
+    let mut remembered = if old.screens == screens {
+        before.iter().filter(|(path, _)| restorable.contains(*path))
+            .map(|(path, &xy)| (path.clone(), xy)).collect::<Positions>()
     } else {
         history.iter().find(|layout| layout.screens == screens)
             .into_iter().flat_map(|layout| layout.notes.iter())
-            .filter(|(path, entry)| desktop.contains_key(*path) && valid_return(&source, &before, path, entry))
+            .filter(|(path, entry)| restorable.contains(*path) && valid_return(&source, &before, path, entry))
             .map(|(path, entry)| (path.clone(), entry.original)).collect()
     };
+    for path in manual.iter().filter(|path| restorable.contains(*path)) {
+        if let Some(&xy) = before.get(path) { remembered.insert(path.clone(), reachable_title(screens, xy)); }
+    }
     let destinations = desktop_destinations(&desktop, &old.screens, screens, Some(&remembered));
     let mut measured = Positions::new();
     for (root, members) in families {
@@ -211,7 +262,12 @@ fn apply(app: &AppHandle, old: &Stable, screens: &[Screen], history: &mut Vec<Re
         measured.insert(root.clone(), (x, y));
         for path in members.into_iter().filter(|path| *path != root) {
             let (px, py) = before[&path];
-            let destination = (x.saturating_add(px.saturating_sub(old_x)), y.saturating_add(py.saturating_sub(old_y)));
+            let translated = (x.saturating_add(px.saturating_sub(old_x)), y.saturating_add(py.saturating_sub(old_y)));
+            let destination = if restorable.contains(&path) {
+                reachable_title(screens, remembered.get(&path).copied().unwrap_or(translated))
+            } else {
+                translated
+            };
             let position = match live.get(&path) {
                 Some((_, hwnd)) => move_window(*hwnd, destination),
                 None => Some(destination),
@@ -239,14 +295,16 @@ fn apply(app: &AppHandle, old: &Stable, screens: &[Screen], history: &mut Vec<Re
     history.retain(|layout| layout.screens != old.screens && layout.screens != screens);
     for layout in history.iter_mut() {
         layout.notes.retain(|path, entry| {
-            if !desktop.contains_key(path) || !valid_return(&source, &before, path, entry) { return false; }
+            if !restorable.contains(path) || !valid_return(&source, &before, path, entry) { return false; }
             let Some(&actual) = measured.get(path) else { return false };
             entry.displaced = actual;
             true
         });
     }
     if old.screens != screens {
-        let notes = desktop.into_iter().filter_map(|(path, original)| {
+        let notes = restorable.into_iter().filter_map(|path| {
+            if manual.contains(&path) { return None; }
+            let original = before[&path];
             let displaced = *measured.get(&path)?;
             let parent = source.notes[&path].parent_note.clone();
             (original != displaced).then_some((path, ReturnNote { original, displaced, parent }))
@@ -270,16 +328,19 @@ pub(super) fn observe(app: &AppHandle, st: &AppState) -> bool {
         }
         return state.pending.is_some() || state.applying;
     };
-    let (old, mut history) = {
+    let (old, mut history, manual, metrics) = {
         let mut state = recovery.0.lock().unwrap();
         if state.applying { return true; }
+        let metrics = display_metrics();
         if state.stable.is_none() {
             state.stable = Some(Stable { screens, positions: positions(&st.cfg.lock().unwrap()) });
             state.last_sample = Some(now);
+            state.metrics = Some(metrics);
             return false;
         }
         let unchanged = state.stable.as_ref().is_some_and(|stable| stable.screens == screens);
         if unchanged && state.pending.is_none() {
+            state.metrics = Some(metrics);
             if state.last_sample.is_none_or(|last| now.duration_since(last) >= SAMPLE_INTERVAL) {
                 state.stable.as_mut().unwrap().positions = positions(&st.cfg.lock().unwrap());
                 state.last_sample = Some(now);
@@ -298,17 +359,18 @@ pub(super) fn observe(app: &AppHandle, st: &AppState) -> bool {
         state.applying = true;
         state.pending = None;
         let old = state.stable.take().unwrap();
-        (old, std::mem::take(&mut state.previous))
+        (old, std::mem::take(&mut state.previous), std::mem::take(&mut state.manual), metrics)
     };
     let app = app.clone();
     let dispatch = app.clone();
     if dispatch.run_on_main_thread(move || {
-        apply(&app, &old, &screens, &mut history);
+        apply(&app, &old, &screens, &mut history, &manual);
         let recovered = positions(&app.state::<AppState>().cfg.lock().unwrap());
         let recovery = app.state::<Recovery>();
         let mut state = recovery.0.lock().unwrap();
         state.previous = history;
         state.stable = Some(Stable { screens, positions: recovered });
+        state.metrics = Some(metrics);
         state.applying = false;
         state.reconcile_until = Some(Instant::now() + SAMPLE_INTERVAL);
     }).is_err() {
@@ -371,5 +433,12 @@ mod tests {
         positions.insert("note".into(), record.displaced);
         cfg.notes.get_mut("note").unwrap().parent_note = Some("parent".into());
         assert!(!valid_return(&cfg, &positions, "note", &record));
+    }
+
+    #[test]
+    fn a_child_crossing_to_a_removed_monitor_has_a_reachable_title() {
+        let remaining = [screen("primary", 0, 1400, true)];
+        assert_eq!(reachable_title(&remaining, (1600, 200)), (1328, 200));
+        assert_eq!(reachable_title(&remaining, (500, 180)), (500, 180));
     }
 }
