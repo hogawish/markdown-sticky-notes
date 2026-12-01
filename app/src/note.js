@@ -922,8 +922,14 @@ $("arrange-apply").addEventListener("click", async () => {
   } catch (error) { setStatus(String(error)); }
 });
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing &&
-      document.body.classList.contains("drag-selected")) void selectForDrag(false);
+  if (event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
+      event.keyCode === 229 || ed.view.compositionStarted) return;
+  if (event.target.closest?.("input, textarea, select, dialog, [popover]")) return;
+  if (ed.finishEditing()) {
+    event.preventDefault();
+    return;
+  }
+  if (document.body.classList.contains("drag-selected")) void selectForDrag(false);
 });
 document.addEventListener("mousedown", event => {
   if (event.button !== 0 || event.shiftKey || !isDragSurface(event.target)) return;
