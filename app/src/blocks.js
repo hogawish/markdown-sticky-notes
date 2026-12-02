@@ -339,6 +339,12 @@ export const blockHandle = ViewPlugin.fromClass(
       m.className = "cm-block-menu";
       m.setAttribute("role", "menu");
       const [first, last] = selectedBlockRange(view.state, this.line);
+      const line = view.state.doc.line(this.line);
+      const range = view.state.selection.main;
+      if (keepFocus && (range.empty || line.from >= range.to || line.to < range.from)) {
+        // The mouse-selected block should also be the editor's clipboard target.
+        view.dispatch({selection: {anchor: line.from, head: line.to}});
+      }
       const panel = view.state.facet(editorMenuPanel);
       const isCurrent = () => this.menu === m && (!panel || panel.isOpen(m));
       const cur = first === last ? blockTypeOf(view.state.doc.line(first).text) : null;
