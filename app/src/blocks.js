@@ -339,6 +339,8 @@ export const blockHandle = ViewPlugin.fromClass(
       m.className = "cm-block-menu";
       m.setAttribute("role", "menu");
       const [first, last] = selectedBlockRange(view.state, this.line);
+      const panel = view.state.facet(editorMenuPanel);
+      const isCurrent = () => this.menu === m && (!panel || panel.isOpen(m));
       const cur = first === last ? blockTypeOf(view.state.doc.line(first).text) : null;
       for (const [type, label, icon] of BLOCK_TYPES) {
         const b = document.createElement("button");
@@ -354,7 +356,7 @@ export const blockHandle = ViewPlugin.fromClass(
         b.append(i, t);
         b.addEventListener("mousedown", (e) => e.preventDefault());
         b.addEventListener("click", () => {
-          if (this.menu !== m) return;
+          if (!isCurrent()) return;
           this.closeMenu();
           if (first === last) setBlockType(view, first, type);
           else setSelectedBlockTypes(view, first, last, type);
@@ -375,7 +377,7 @@ export const blockHandle = ViewPlugin.fromClass(
         if (name === "none") b.textContent = "∅";
         b.addEventListener("mousedown", e => e.preventDefault());
         b.addEventListener("click", () => {
-          if (this.menu !== m) return;
+          if (!isCurrent()) return;
           const lineNo = this.line;
           this.closeMenu();
           setBlockBackground(view, lineNo, name);
@@ -389,7 +391,6 @@ export const blockHandle = ViewPlugin.fromClass(
       this.handle.setAttribute("aria-expanded", "true");
       view.dispatch({effects: showBlockSelection.of([first, last])});
       const hr = this.handle.getBoundingClientRect();
-      const panel = view.state.facet(editorMenuPanel);
       if (panel) {
         this.keepMenuFocus = keepFocus;
         if (keepFocus && !view.hasFocus) view.focus();

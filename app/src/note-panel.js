@@ -23,10 +23,13 @@ export function createNotePanel(invoke, onError) {
     const current = active;
     active = null;
     current.observer?.disconnect();
+    const wasInert = current.element.inert;
+    if (current.keepFocus) current.element.inert = true;
     const restore = () => {
       current.home.replaceWith(current.element);
       for (const [extra, home] of current.extras) home.replaceWith(extra);
       current.element.hidden = current.hidden;
+      if (current.keepFocus) current.element.inert = wasInert;
       if (current.popover !== null) current.element.setAttribute("popover", current.popover);
       current.onClose?.();
     };
