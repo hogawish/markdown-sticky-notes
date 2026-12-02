@@ -354,6 +354,7 @@ export const blockHandle = ViewPlugin.fromClass(
         b.append(i, t);
         b.addEventListener("mousedown", (e) => e.preventDefault());
         b.addEventListener("click", () => {
+          if (this.menu !== m) return;
           this.closeMenu();
           if (first === last) setBlockType(view, first, type);
           else setSelectedBlockTypes(view, first, last, type);
@@ -374,6 +375,7 @@ export const blockHandle = ViewPlugin.fromClass(
         if (name === "none") b.textContent = "∅";
         b.addEventListener("mousedown", e => e.preventDefault());
         b.addEventListener("click", () => {
+          if (this.menu !== m) return;
           const lineNo = this.line;
           this.closeMenu();
           setBlockBackground(view, lineNo, name);
@@ -401,6 +403,8 @@ export const blockHandle = ViewPlugin.fromClass(
             }
             m.remove();
           },
+        }).then(geometry => {
+          if (!geometry && this.menu === m) this.closeMenu();
         });
         return;
       }
@@ -423,6 +427,7 @@ export const blockHandle = ViewPlugin.fromClass(
       const menu = this.menu;
       if (!menu) return;
       this.menu = null;
+      menu.inert = true;
       this.handle.setAttribute("aria-expanded", "false");
       if (clearMark) this.clearSelectionMark();
       const panel = this.view.state.facet(editorMenuPanel);
