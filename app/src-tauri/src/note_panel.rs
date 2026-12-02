@@ -102,7 +102,7 @@ pub(super) async fn show_note_panel(
     window: WebviewWindow,
     state: State<'_, AppState>,
     x: i32, y: i32, width: i32, height: i32, focus: bool, centered: Option<bool>, preview: Option<bool>,
-    pixel_ratio: Option<f64>,
+    pixel_ratio: Option<f64>, keep_focus: Option<bool>,
 ) -> Result<(f64, f64, f64), String> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
@@ -135,12 +135,12 @@ pub(super) async fn show_note_panel(
     let y = top.clamp(area.y, area.y + area.h.saturating_sub(height).max(0));
     panel.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
     panel.set_size(PhysicalSize::new(width as u32, height as u32)).map_err(|e| e.to_string())?;
-    if focus || preview == Some(true) {
+    if focus || preview == Some(true) || keep_focus == Some(true) {
         let hwnd = panel.hwnd().map_err(|e| e.to_string())?.0 as usize;
         panel.set_focusable(focus).map_err(|e| e.to_string())?;
-        panel.set_ignore_cursor_events(!focus).map_err(|e| e.to_string())?;
-        // A gesture preview must not activate the popup even momentarily.
-        // Interactive menus are shown by Tauri so they can receive focus.
+        panel.set_ignore_cursor_events(preview == Some(true)).map_err(|e| e.to_string())?;
+        // Passive panels are shown without activating them. Only gesture
+        // previews let the mouse pass through; the block menu accepts clicks.
         if focus { panel.show().map_err(|e| e.to_string())?; }
         let flags = if focus { 0 } else { SWP_SHOWWINDOW };
         on_panel_thread(&panel, move || {

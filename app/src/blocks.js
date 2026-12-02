@@ -1,7 +1,8 @@
 // ブロックの操作。各行を「ブロック」として扱い、行の左に出るつまみ(⋮⋮)から、
 // 種類を切り替えたり(クリック)、ドラッグで動かしたりする。
 // 中身は、行頭の記号の付け替えと、行の並べ替え・字下げの付け替えだけで、保存される内容は、Markdownのまま。
-import { ViewPlugin } from "@codemirror/view";
+import { StateEffect } from "@codemirror/state";
+import { Decoration, ViewPlugin } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { isolateHistory } from "@codemirror/commands";
 import { editorMenuPanel } from "./note-panel.js";
@@ -31,6 +32,8 @@ export const BLOCK_TYPES = [
 
 const DRAG_START_PX = 4;   // これだけ動いたら、クリックではなく、ドラッグとみなす
 const CHILD_OFFSET_PX = 28; // 行の文字の始まりより、これだけ右へ落とすと、「子」にする
+const showBlockSelection = StateEffect.define();
+const selectedBlockLine = Decoration.line({class: "cm-block-selected"});
 
 /** 行 `lineNo`(1始まり)を、種類 `type` に変える。 */
 export function setBlockType(view, lineNo, type) {
@@ -162,6 +165,7 @@ export const blockHandle = ViewPlugin.fromClass(
       this.press = null;   // つまみを押した位置 {x, y, line}
       this.drag = null;    // ドラッグ中 {lines, from, to, target}
       this.suppressClick = false;
+      this.selectionMark = Decoration.none;
 
       const h = (this.handle = document.createElement("button"));
       h.type = "button";
@@ -169,14 +173,16 @@ export const blockHandle = ViewPlugin.fromClass(
       h.textContent = "⋮⋮";
       h.title = "クリック: ブロックの種類を変える / ドラッグ: 動かす";
       h.setAttribute("aria-label", "ブロックの操作");
+      h.setAttribute("aria-haspopup", "menu");
+      h.setAttribute("aria-expanded", "false");
       h.hidden = true;
       h.addEventListener("mousedown", (e) => {
         e.preventDefault(); // 入力欄のカーソルを動かさない
         if (e.button === 0) this.press = { x: e.clientX, y: e.clientY, line: this.line };
       });
-      h.addEventListener("click", () => {
+      h.addEventListener("click", (e) => {
         if (this.suppressClick) { this.suppressClick = false; return; }
-        this.toggleMenu();
+        this.toggleMenu(e.detail !== 0 || document.activeElement !== h);
       });
       view.dom.appendChild(h);
 
@@ -191,6 +197,7 @@ export const blockHandle = ViewPlugin.fromClass(
       this.onDocDown = (e) => {
         if (this.menu && !this.menu.contains(e.target) && !this.handle.contains(e.target)) this.closeMenu();
       };
+      this.onBlur = () => { if (this.keepMenuFocus) this.closeMenu(); };
       this.onKey = (e) => {
         if (e.key !== "Escape") return;
         if (this.drag) { e.preventDefault(); this.endDrag(false); }
@@ -205,6 +212,7 @@ export const blockHandle = ViewPlugin.fromClass(
       view.dom.addEventListener("mouseleave", this.onLeave);
       view.scrollDOM.addEventListener("scroll", this.onScroll);
       document.addEventListener("mousedown", this.onDocDown, true);
+      window.addEventListener("blur", this.onBlur);
       document.addEventListener("keydown", this.onKey, true);
       document.addEventListener("mousemove", this.onDocMove, true);
       document.addEventListener("mouseup", this.onDocUp, true);
@@ -323,7 +331,7 @@ export const blockHandle = ViewPlugin.fromClass(
 
     // ---- 種類のメニュー ----
 
-    toggleMenu() {
+    toggleMenu(keepFocus) {
       if (this.menu) { this.closeMenu(); return; }
       const view = this.view;
       if (this.line < 1 || this.line > view.state.doc.lines) return;
@@ -376,13 +384,24 @@ export const blockHandle = ViewPlugin.fromClass(
       m.appendChild(colors);
       view.dom.appendChild(m);
       this.menu = m;
+      this.handle.setAttribute("aria-expanded", "true");
+      view.dispatch({effects: showBlockSelection.of([first, last])});
       const hr = this.handle.getBoundingClientRect();
       const panel = view.state.facet(editorMenuPanel);
       if (panel) {
-        void panel.open(m, {anchor: {x: hr.left, y: hr.bottom}, onClose: () => {
-          this.menu = null;
-          m.remove();
-        }});
+        this.keepMenuFocus = keepFocus;
+        if (keepFocus && !view.hasFocus) view.focus();
+        void panel.open(m, {
+          anchor: {x: hr.left, y: hr.bottom}, keepFocus,
+          isCurrent: () => this.menu === m,
+          onClose: () => {
+            if (this.menu === m) {
+              this.menu = null;
+              this.clearSelectionMark();
+            }
+            m.remove();
+          },
+        });
         return;
       }
       // つまみの下に出す。入力欄からはみ出すなら、上へ。それでも入らなければ、中でスクロールする
@@ -395,30 +414,57 @@ export const blockHandle = ViewPlugin.fromClass(
       m.style.top = `${top}px`;
     }
 
-    closeMenu() {
+    clearSelectionMark() {
+      this.handle.setAttribute("aria-expanded", "false");
+      this.view.dispatch({effects: showBlockSelection.of(null)});
+    }
+
+    closeMenu(clearMark = true) {
       const menu = this.menu;
       if (!menu) return;
-      this.view.state.facet(editorMenuPanel)?.close(menu);
-      menu.remove();
       this.menu = null;
+      this.handle.setAttribute("aria-expanded", "false");
+      if (clearMark) this.clearSelectionMark();
+      const panel = this.view.state.facet(editorMenuPanel);
+      if (panel?.isOpen(menu)) panel.close(menu);
+      else menu.remove();
     }
 
     update(u) {
       // 文字が変わったら、行の位置がずれるので、いったん隠す(次にマウスが動いたら、また出る)
-      if (u.docChanged) { this.closeMenu(); this.hide(); }
+      if (u.docChanged || (u.selectionSet && !u.startState.selection.eq(u.state.selection))) {
+        this.selectionMark = Decoration.none;
+        this.closeMenu(false);
+        if (u.docChanged) this.hide();
+      }
+      for (const transaction of u.transactions) {
+        for (const effect of transaction.effects) {
+          if (!effect.is(showBlockSelection)) continue;
+          if (!effect.value) {
+            this.selectionMark = Decoration.none;
+            continue;
+          }
+          const [first, last] = effect.value;
+          const ranges = [];
+          for (let n = first; n <= last; n++) ranges.push(selectedBlockLine.range(u.state.doc.line(n).from));
+          this.selectionMark = Decoration.set(ranges);
+        }
+      }
     }
 
     destroy() {
-      this.closeMenu();
+      this.closeMenu(false);
       this.handle.remove();
       this.dropLine.remove();
       this.view.dom.removeEventListener("mousemove", this.onMove);
       this.view.dom.removeEventListener("mouseleave", this.onLeave);
       this.view.scrollDOM.removeEventListener("scroll", this.onScroll);
       document.removeEventListener("mousedown", this.onDocDown, true);
+      window.removeEventListener("blur", this.onBlur);
       document.removeEventListener("keydown", this.onKey, true);
       document.removeEventListener("mousemove", this.onDocMove, true);
       document.removeEventListener("mouseup", this.onDocUp, true);
     }
   },
+  {decorations: plugin => plugin.selectionMark},
 );

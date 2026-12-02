@@ -30,7 +30,7 @@ export function createNotePanel(invoke, onError) {
       if (current.popover !== null) current.element.setAttribute("popover", current.popover);
       current.onClose?.();
     };
-    if (current.centered && hide) {
+    if ((current.centered || current.keepFocus) && hide) {
       // A queued native show may still be in flight. Keep its contents until
       // Windows confirms the window is hidden so it cannot flash empty.
       closing = native("hide_note_panel").catch(onError).finally(() => {
@@ -107,6 +107,7 @@ export function createNotePanel(invoke, onError) {
     if (isOpen(element)) {
       active.anchor = options.anchor;
       active.preview = !!options.preview;
+      active.keepFocus = !!options.keepFocus;
       active.isCurrent = options.isCurrent;
       const current = active;
       return current.focus().then(geometry => {
@@ -118,7 +119,7 @@ export function createNotePanel(invoke, onError) {
     return opening;
   }
 
-  async function mountPanel(element, { anchor, width = 252, extras = [], mount, onDismiss, onClose, centered, preview, isCurrent }) {
+  async function mountPanel(element, { anchor, width = 252, extras = [], mount, onDismiss, onClose, centered, preview, keepFocus, isCurrent }) {
     try {
       if (active && !(await dismiss({hide: false}))) return;
       const doc = await childDocument();
@@ -128,7 +129,8 @@ export function createNotePanel(invoke, onError) {
       const popover = element.getAttribute("popover");
       if (popover !== null) element.removeAttribute("popover");
       const current = {
-        element, home, popover, hidden: element.hidden, anchor, onDismiss, onClose, centered, isCurrent, preview: !!preview,
+        element, home, popover, hidden: element.hidden, anchor, onDismiss, onClose, centered, isCurrent,
+        preview: !!preview, keepFocus: !!keepFocus,
         extras: extras.map(extra => {
           const marker = document.createComment("確認");
           extra.before(marker);
@@ -145,14 +147,14 @@ export function createNotePanel(invoke, onError) {
         const height = Math.ceil(element.getBoundingClientRect().height);
         return native("show_note_panel", {
           x: Math.round(current.anchor.x), y: Math.round(current.anchor.y), width, height, focus, centered, preview: current.preview,
-          pixelRatio: window.devicePixelRatio,
+          pixelRatio: window.devicePixelRatio, keepFocus: current.keepFocus,
         }, () => active === current && current.isCurrent?.() !== false);
       };
       current.focus = () => {
         // WebView2 can briefly return focus to the source window as the
         // opening button and its capture are released.
         if (centered && !current.preview) current.dismissAfter = performance.now() + 200;
-        return position(!current.preview);
+        return position(!current.preview && !current.keepFocus);
       };
       // Size the wrapping controls at the final width before the first paint.
       doc.body.style.width = width + "px";
