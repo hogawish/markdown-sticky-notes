@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.1
+
+- Reset an off-screen note's position from its row in the note list or from the note's own context menu. The note returns to the work area of the monitor under the pointer.
+- Select several notes and reset their positions together. The selected notes are staggered near the center so their titles are easier to reach.
+
 ## 0.18.0
 
 - Press Esc to cancel the mouse menu without executing an action. With Alt held, the menu handles Alt+Esc while it is open so the note keeps its foreground position.

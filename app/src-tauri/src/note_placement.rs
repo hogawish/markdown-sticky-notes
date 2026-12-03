@@ -55,24 +55,111 @@ pub(super) fn place_note_family(window:WebviewWindow,state:State<'_,AppState>,di
         follow::Rect{left:x,top:y,right:x+note.right-note.left,bottom:y+note.bottom-note.top}
     }else{note};
     let (x,y)=position(&direction,base,reference_note,area,monitor_basis)?;
-    move_to(app,&state,&root,&root_window,note,x,y)
+    move_to(app,&state,&root,&root_window,note,(x,y),&HashSet::new())
 }
 
-fn move_to(app:&AppHandle,state:&AppState,root:&str,root_window:&WebviewWindow,note:follow::Rect,x:i32,y:i32)->Result<(),String>{
+fn move_to(app:&AppHandle,state:&AppState,root:&str,root_window:&WebviewWindow,note:follow::Rect,(x,y):(i32,i32),independent:&HashSet<String>)->Result<(),String>{
     // Commit all geometry before native move events so descendants move once.
     let children={let mut cfg=state.cfg.lock().unwrap();
         let n=cfg.notes.get_mut(root).ok_or("親の付箋が見つかりません")?;
         n.x=Some(note.left);n.y=Some(note.top);
-        if let Some(b)=n.attachment.as_mut(){
+        if let Some(b)=n.attachment.as_mut().filter(|b| follow::valid(&b.target)){
             let r=follow::rect(b.target.hwnd).ok_or("貼付先の位置を取得できません")?;
             b.reposition(r,note.right-note.left,x,y);
         }
-        note_parent::moved(&mut cfg,root,x,y)
+        note_parent::moved_excluding(&mut cfg,root,x,y,independent)
     };
+    note_displays::record_move(app,root,(x,y),&children);
     mark_dirty(&state);
     root_window.set_position(PhysicalPosition::new(x,y)).map_err(|e|e.to_string())?;
     for (child,cx,cy) in children{if let Some(w)=app.get_webview_window(&label_for(&child)){w.set_position(PhysicalPosition::new(cx,cy)).map_err(|e|e.to_string())?;}}
     follow::wake();Ok(())
+}
+
+#[tauri::command]
+pub(super) async fn reset_note_position(
+    window: WebviewWindow,
+    path: Option<String>,
+) -> Result<(), String> {
+    let app = window.app_handle();
+    let state = app.state::<AppState>();
+    let from_list = window.label() == "list";
+    let path = if from_list {
+        let path = path.ok_or("付箋を選んでください")?;
+        checked(&state, &path)?.to_string_lossy().into_owned()
+    } else {
+        path_of_window(&state, &window)?
+    };
+
+    let area = work_rect(&reset_monitor(&window)?);
+    reset_position(app, &state, &path, from_list, area, 0, &HashSet::new())
+}
+
+#[tauri::command]
+pub(super) async fn reset_note_positions(window: WebviewWindow, paths: Option<Vec<String>>)
+    -> Result<Vec<(String, String)>, String> {
+    let app = window.app_handle();
+    let state = app.state::<AppState>();
+    let from_list = window.label() == "list";
+    let paths = if from_list {
+        paths.ok_or("付箋を選んでください")?
+    } else {
+        path_of_window(&state, &window)?;
+        let members = state.drag_group.lock().unwrap().members.clone();
+        if !members.iter().any(|member| member == window.label()) {
+            return Err("選択した付箋から操作してください".into());
+        }
+        let labels = state.labels.lock().unwrap();
+        members.iter().filter_map(|member| labels.get(member).cloned()).collect()
+    };
+    let monitor = reset_monitor(&window)?;
+    let area = work_rect(&monitor);
+    let step = (32.0 * monitor.scale_factor()).round() as i32;
+    let mut independent = HashSet::new();
+    let mut valid = Vec::new();
+    let mut failures = Vec::new();
+    for path in paths {
+        match checked(&state, &path) {
+            Ok(path) => {
+                let path = path.to_string_lossy().into_owned();
+                if independent.insert(path.clone()) { valid.push(path); }
+            }
+            Err(error) => failures.push((path, error)),
+        }
+    }
+    for (index, path) in valid.iter().enumerate() {
+        // Stagger around the center so each title remains easy to reach.
+        let lane = index as i32 - (valid.len() as i32 - 1) / 2;
+        if let Err(error) = reset_position(app, &state, path, from_list, area, lane * step, &independent) {
+            failures.push((path.clone(), error));
+        }
+    }
+    Ok(failures)
+}
+
+fn reset_monitor(window: &WebviewWindow) -> Result<tauri::Monitor, String> {
+    let app = window.app_handle();
+    app.cursor_position().ok()
+        .and_then(|cursor| app.monitor_from_point(cursor.x, cursor.y).ok().flatten())
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten())
+        .ok_or_else(|| "移動先の画面を取得できません".into())
+}
+
+fn reset_position(app: &AppHandle, state: &AppState, path: &str, open: bool,
+    area: cli::Rect, offset: i32, independent: &HashSet<String>) -> Result<(), String> {
+    if open { open_window(app, Path::new(path), false)?; }
+    let note = app.get_webview_window(&label_for(&path)).ok_or("付箋を開けません")?;
+    let hwnd = note.hwnd().map_err(|error| error.to_string())?.0 as usize;
+    let bounds = follow::rect(hwnd).ok_or("付箋の位置を取得できません")?;
+    let (width, height) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
+    let (x, y) = cli::place(area, width, height, cli::Anchor::Center, 0);
+    let x = (x + offset).clamp(area.x, area.x + (area.w - width).max(0));
+    // On a crowded screen, a reachable title matters more than a full view.
+    let y = (y + offset).clamp(area.y, area.y + (area.h - 48).max(0));
+    move_to(app, state, path, &note, bounds, (x,y), independent)?;
+    note.set_focus().map_err(|error| error.to_string())?;
+    promote_note_window(&note, state, path)
 }
 
 #[tauri::command]
@@ -89,7 +176,7 @@ pub(super) fn nudge_note_family(window:WebviewWindow,state:State<'_,AppState>,dx
     let bottom=monitors.iter().map(|m|m.work_area().position.y+m.work_area().size.height as i32).max().unwrap();
     let x=note.left.saturating_add(dx).clamp(left-(note.right-note.left)+48,right-48);
     let y=note.top.saturating_add(dy).clamp(top,bottom-48);
-    move_to(app,&state,&root,&w,note,x,y)
+    move_to(app,&state,&root,&w,note,(x,y),&HashSet::new())
 }
 
 #[tauri::command]

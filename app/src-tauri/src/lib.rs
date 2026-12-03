@@ -2698,7 +2698,8 @@ pub fn run() {
             select_note_for_drag, drag_note, arrange_notes, organize_drag_selection,
             note_placement::place_note_family, note_placement::toggle_family_pin, note_placement::retreat_note_family,
             tab_create::select_creation_folder,
-            note_placement::nudge_note_family,
+            note_placement::nudge_note_family, note_placement::reset_note_position,
+            note_placement::reset_note_positions,
             placement_feedback::show_placement_feedback, placement_feedback::placement_feedback_init,
             attachment_targets, attachment_tabs, raise_attachment_group, pick_attachment_target, pick_tab_link, cancel_attachment_pick, get_attachment, attach_window, detach_window, get_tab_link, set_tab_link, activate_tab_link, clear_links_from_list
         ])
