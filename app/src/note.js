@@ -839,6 +839,10 @@ bindMarkingMenu({
     void window.__TAURI__.window.getCurrentWindow().listen("sticky-marking-motion", ({payload}) => callback(payload))
       .catch(error => setStatus(String(error)));
   },
+  listenCancel: callback => {
+    void window.__TAURI__.window.getCurrentWindow().listen("sticky-marking-cancelled", ({payload}) => callback(payload))
+      .catch(error => setStatus(String(error)));
+  },
 });
 document.addEventListener("contextmenu", event => {
   const target = event.target;

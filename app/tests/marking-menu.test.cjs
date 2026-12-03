@@ -52,8 +52,9 @@ test("a Windows release still selects once after the editor loses pointer captur
     getBoundingClientRect: () => ({left: 0, right: 0, top: 0, bottom: 0}),
     classList: {toggle: (_, active) => armed.set(direction, active)},
   }));
-  let release, preview, motion, trigger, cancelUntracked;
+  let release, preview, motion, trigger, cancelUntracked, nativeCancel;
   const opened = [];
+  const openedSerial = [];
   const menu = {hidden: true, style: {}, classList: {add() {}, remove() {}}, querySelectorAll: () => buttons};
   bindMarkingMenu({
     document: {addEventListener: (type, listener) => listeners.set(type, listener)},
@@ -68,15 +69,22 @@ test("a Windows release still selects once after the editor loses pointer captur
     },
     menu,
     panel: {
-      open: async (_menu, options) => { opened.push(options.preview); menu.hidden = false; },
+      open: async (_menu, options) => {
+        opened.push(options.preview);
+        openedSerial.push(options.markingSerial);
+        menu.hidden = false;
+      },
       close: () => { menu.hidden = true; },
     },
     storage: {getItem: () => JSON.stringify({mode: 8, trigger, "up-right": "list"})},
     canOpen: () => true,
     available: action => !!action,
     execute: action => actions.push(action),
-    trackPointer: () => new Promise(resolve => { release = resolve; }),
+    trackPointer: () => new Promise(resolve => {
+      release = result => resolve(Array.isArray(result) ? {released: result} : result);
+    }),
     listenMotion: callback => { motion = callback; },
+    listenCancel: callback => { nativeCancel = callback; },
   });
   listeners.get("pointerdown")({button: 2, altKey: true, pointerId: 3, clientX: 120, clientY: 60,
     preventDefault() {}, stopImmediatePropagation() {}});
@@ -190,4 +198,59 @@ test("a Windows release still selects once after the editor loses pointer captur
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(menu.hidden, true, "releasing both closes the preview without a clickable popup");
   assert(opened.every(Boolean));
+
+  listeners.get("pointerdown")(right);
+  preview();
+  listeners.get("pointermove")({pointerId: right.pointerId, clientX: 185, clientY: 0});
+  listeners.get("keydown")({...eventMethods, key: "Escape", altKey: true});
+  assert.equal(menu.hidden, true, "Escape closes the preview even with Alt held");
+  release([65, -60, true]);
+  listeners.get("pointerup")({...right, type: "pointerup", clientX: 185, clientY: 0});
+  listeners.get("keyup")({...eventMethods, key: "Alt"});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(actions.length, 6, "releasing after Escape cannot run the action");
+
+  trigger = "middle";
+  listeners.get("pointerdown")(middle);
+  preview();
+  release("cancelled");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(menu.hidden, true, "Windows can cancel without a DOM keydown");
+  listeners.get("pointerup")({...middle, type: "pointerup", clientX: 185, clientY: 0});
+  assert.equal(actions.length, 6);
+
+  trigger = "alt-right";
+  listeners.get("pointerdown")(right);
+  preview();
+  const activeSerial = openedSerial.at(-1);
+  nativeCancel(activeSerial - 1);
+  assert.equal(menu.hidden, false, "an older Escape notification cannot close a new preview");
+  nativeCancel(activeSerial);
+  assert.equal(menu.hidden, true, "the native Escape notification dismisses the active preview");
+  listeners.get("pointerup")({...right, type: "pointerup", clientX: 185, clientY: 0});
+  release([65, -60, true]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(actions.length, 6);
+
+  const trustedRight = {...right, isTrusted: true};
+  listeners.get("pointerdown")(trustedRight);
+  preview();
+  listeners.get("pointerup")({...trustedRight, type: "pointerup", clientX: 185, clientY: 0});
+  listeners.get("keyup")({...eventMethods, key: "Alt"});
+  assert.equal(actions.length, 6, "trusted right release waits for native validation");
+  release("cancelled");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(menu.hidden, true);
+  assert.equal(actions.length, 6, "focus loss wins over a queued DOM release");
+
+  listeners.get("pointerdown")(trustedRight);
+  preview();
+  release([65, -60, true]);
+  await new Promise(resolve => setImmediate(resolve));
+  listeners.get("keyup")({...eventMethods, key: "Alt"});
+  assert.equal(actions.length, 6, "trusted Alt release waits for native validation");
+  release("cancelled");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(menu.hidden, true);
+  assert.equal(actions.length, 6);
 });

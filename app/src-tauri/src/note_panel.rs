@@ -15,7 +15,7 @@ pub(super) fn build(
         .title("付箋メニュー")
         .inner_size(280.0, 240.0)
         .decorations(false).resizable(false).skip_taskbar(true).always_on_top(true)
-        .visible(false).focused(false)
+        .visible(false).focused(false).focusable(false)
         .on_navigation(|url| url.as_str() == "about:blank")
         .build()
     {
@@ -27,6 +27,18 @@ pub(super) fn build(
 fn validate_source(state: &AppState, window: &WebviewWindow) -> Result<(), String> {
     if note_shelf::is_shelf(window.label()) { return Ok(()); }
     path_of_window(state, window).map(|_| ())
+}
+
+fn linked_window(state: &AppState, window: &WebviewWindow) -> Option<usize> {
+    let path = path_of_window(state, window).ok()?;
+    let (root, target) = {
+        let cfg = state.cfg.lock().unwrap();
+        let root = note_parent::root(&cfg, &path)?;
+        let target = cfg.notes.get(&root)?.attachment.as_ref()?.target.clone();
+        (root, target)
+    };
+    (window.app_handle().get_webview_window(&label_for(&root)).is_some() && follow::valid(&target))
+        .then_some(target.hwnd)
 }
 
 fn source_pixels(window: &WebviewWindow, pixel_ratio: Option<f64>) -> Result<f64, String> {
@@ -47,15 +59,22 @@ async fn on_panel_thread(
         .map_err(|e| e.to_string())?.map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum MarkingPointerEnd {
+    Released(f64, f64, bool),
+    Cancelled,
+}
+
 #[tauri::command]
 pub(super) async fn track_marking_pointer(
     window: WebviewWindow, state: State<'_, AppState>, x: f64, y: f64, serial: u32, input: &str,
     pixel_ratio: Option<f64>,
-) -> Result<Option<(f64, f64, bool)>, String> {
+) -> Result<Option<MarkingPointerEnd>, String> {
     use windows_sys::Win32::{
         Foundation::POINT,
         UI::{
-            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_MENU},
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_MENU},
             WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, IsWindow, SM_SWAPBUTTON},
         },
     };
@@ -67,12 +86,18 @@ pub(super) async fn track_marking_pointer(
         "right" => unsafe { if GetSystemMetrics(SM_SWAPBUTTON) == 0 { VK_RBUTTON } else { VK_LBUTTON } },
         _ => return Err("不明なマウスメニュー入力です".into()),
     };
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
+    let popup = window.app_handle().get_webview_window(&label(window.label()))
+        .and_then(|panel| panel.hwnd().ok()).map(|hwnd| hwnd.0 as usize);
+    let scope = marking_escape::scope(hwnd, popup, linked_window(&state, &window));
+    if !marking_escape::in_scope(&scope) || marking_escape::cancelled(hwnd, serial) {
+        return Ok(Some(MarkingPointerEnd::Cancelled));
+    }
     if (unsafe { GetAsyncKeyState(i32::from(input)) }) >= 0 { return Ok(None); }
     let scale = source_pixels(&window, pixel_ratio)?;
     let origin = window.inner_position().map_err(|e| e.to_string())?;
     // The press used to place the popup is also the anchor for native motion.
     let anchor = (f64::from(origin.x) + x * scale, f64::from(origin.y) + y * scale);
-    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
 
     // A separate popup can receive the release before the note's WebView sees it.
     // Track just this press in screen coordinates, even when the pointer leaves both windows.
@@ -80,20 +105,24 @@ pub(super) async fn track_marking_pointer(
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         let mut previous = None;
         while (input == VK_MBUTTON || std::time::Instant::now() < deadline) && unsafe { IsWindow(hwnd as _) } != 0 {
+            if !marking_escape::in_scope(&scope) || marking_escape::cancelled(hwnd, serial) ||
+                (unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE)) }) < 0 {
+                return Some(MarkingPointerEnd::Cancelled);
+            }
             let mut cursor = POINT::default();
             if unsafe { GetCursorPos(&mut cursor) } == 0 { break; }
             let delta = ((f64::from(cursor.x) - anchor.0) / scale, (f64::from(cursor.y) - anchor.1) / scale);
             if (unsafe { GetAsyncKeyState(i32::from(input)) }) >= 0 {
                 let alt_down = (unsafe { GetAsyncKeyState(i32::from(VK_MENU)) }) < 0;
-                return Some((delta.0, delta.1, alt_down));
+                return Some(MarkingPointerEnd::Released(delta.0, delta.1, alt_down));
             }
             if previous != Some(delta) {
-                let _ = window.emit("sticky-marking-motion", (serial, delta.0, delta.1));
+                let _ = window.emit_to(window.label(), "sticky-marking-motion", (serial, delta.0, delta.1));
                 previous = Some(delta);
             }
             std::thread::sleep(Duration::from_millis(16));
         }
-        None
+        Some(MarkingPointerEnd::Cancelled)
     }).await.map_err(|e| e.to_string())
 }
 
@@ -102,7 +131,7 @@ pub(super) async fn show_note_panel(
     window: WebviewWindow,
     state: State<'_, AppState>,
     x: i32, y: i32, width: i32, height: i32, focus: bool, centered: Option<bool>, preview: Option<bool>,
-    pixel_ratio: Option<f64>, keep_focus: Option<bool>,
+    pixel_ratio: Option<f64>, keep_focus: Option<bool>, marking_serial: Option<u32>, marking_alt: Option<bool>,
 ) -> Result<(f64, f64, f64), String> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
@@ -143,7 +172,15 @@ pub(super) async fn show_note_panel(
         // previews let the mouse pass through; the block menu accepts clicks.
         if focus { panel.show().map_err(|e| e.to_string())?; }
         let flags = if focus { 0 } else { SWP_SHOWWINDOW };
+        let source = window.clone();
+        let marking = marking_serial.filter(|_| preview == Some(true) && marking_alt == Some(true))
+            .map(|serial| (serial, linked_window(&state, &window)));
         on_panel_thread(&panel, move || {
+            if let Some((serial, attachment)) = marking {
+                if let Err(error) = marking_escape::arm(source, hwnd, attachment, serial) {
+                    eprintln!("Could not capture marking-menu Escape: {error}");
+                }
+            }
             let raised = unsafe {
                 SetWindowPos(hwnd as _, HWND_TOPMOST, 0, 0, 0, 0,
                     flags | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE)
@@ -158,14 +195,32 @@ pub(super) async fn show_note_panel(
 }
 
 #[tauri::command]
-pub(super) async fn hide_note_panel(window: WebviewWindow) -> Result<(), String> {
+pub(super) async fn hide_note_panel(window: WebviewWindow, marking_serial: Option<u32>) -> Result<(), String> {
     if !window.label().starts_with("note-") && !note_shelf::is_shelf(window.label()) {
         return Err("付箋から操作してください".into());
     }
-    if let Some(panel) = window.app_handle().get_webview_window(&label(window.label())) {
-        panel.hide().map_err(|e| e.to_string())?;
-        // Native previews bypass Tauri's visibility cache. Hide those too.
+    let owner = window.label().to_owned();
+    if let Some(panel) = window.app_handle().get_webview_window(&label(&owner)) {
         let hwnd = panel.hwnd().map_err(|e| e.to_string())?.0 as usize;
+        if let Some(serial) = marking_serial {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+                SWP_NOSIZE, SWP_NOZORDER,
+            };
+            // The gesture preview was shown natively without activation. Hide
+            // it the same way, so Windows doesn't activate the next window.
+            return on_panel_thread(&panel, move || {
+                let hidden = unsafe {
+                    SetWindowPos(hwnd as _, std::ptr::null_mut(), 0, 0, 0, 0,
+                        SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE)
+                };
+                marking_escape::release(&owner, Some(serial));
+                if hidden == 0 { return Err(std::io::Error::last_os_error().to_string()); }
+                Ok(())
+            }).await;
+        }
+        panel.hide().map_err(|e| e.to_string())?;
+        // Passive panels are shown outside Tauri's visibility cache as well.
         on_panel_thread(&panel, move || {
             follow::hide(hwnd);
             Ok(())
