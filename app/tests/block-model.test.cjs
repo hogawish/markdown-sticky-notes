@@ -229,3 +229,47 @@ test('ordinary nesting and headings stay open, explicit toggles fold only their 
   state = state.update({changes:{from:state.doc.line(4).from, to:state.doc.line(4).to, insert:'- Toggle'}}).state;
   assert.equal(foldedRanges(state).size, 0);
 });
+
+test('Enter on a parent adds a direct child above the old children', async () => {
+  const {EditorState} = await import('@codemirror/state');
+  const {history, undo} = await import('@codemirror/commands');
+  const {markdown} = await import('@codemirror/lang-markdown');
+  const {foldEffect, foldedRanges} = await import('@codemirror/language');
+  const {foldExtensions, foldRangeAt} = await import('../src/folding.js');
+  const {insertFirstChild} = await import('../src/blocks.js');
+  const {blockRange} = await model;
+  const parent = '  - [>] # Parent';
+  const coloredParent = parent + ' <!-- sticky-bg:green -->';
+  const existing = '\n    * Child\n      - Grandchild\n    * Other child\n  - Sibling';
+  const original = '- Root\n' + coloredParent + existing;
+  let state = EditorState.create({doc: original, selection: {anchor: '- Root\n'.length + parent.length},
+    extensions: [markdown(), history(), foldExtensions]});
+  const view = {get state() { return state; }, dispatch(spec) { state = state.update(spec).state; }};
+  view.dispatch({effects: foldEffect.of(foldRangeAt(state, 2))});
+  assert.equal(foldedRanges(state).size, 1);
+  assert.equal(insertFirstChild(view), true);
+  assert.equal(state.doc.toString(), '- Root\n' + coloredParent + '\n    * ' + existing);
+  assert.equal(state.selection.main.head, state.doc.line(3).to);
+  assert.equal(foldedRanges(state).size, 0, 'the new child can be edited immediately');
+  view.dispatch({changes: {from: state.selection.main.head, insert: 'New child'}});
+  const lines = state.doc.toString().split('\n');
+  assert.deepEqual(blockRange(lines, 2), [2, 2], 'old children did not become descendants of the new block');
+  assert.deepEqual(blockRange(lines, 1), [1, 5]);
+  assert(undo(view));
+  if (state.doc.toString() !== original) assert(undo(view));
+  assert.equal(state.doc.toString(), original);
+});
+
+test('Enter keeps the usual behavior in a leaf, a code fence, and mid-line', async () => {
+  const {EditorState} = await import('@codemirror/state');
+  const {markdown} = await import('@codemirror/lang-markdown');
+  const {insertFirstChild} = await import('../src/blocks.js');
+  for (const [doc, anchor] of [
+    ['- Leaf\n- Sibling', '- Leaf'.length],
+    ['```\n- Literal\n  - Child\n```', '```\n- Literal'.length],
+    ['- Parent\n  - Child', '- Par'.length],
+  ]) {
+    const state = EditorState.create({doc, selection: {anchor}, extensions: [markdown()]});
+    assert.equal(insertFirstChild({state, dispatch() { assert.fail('handled by regular Enter'); }}), false);
+  }
+});

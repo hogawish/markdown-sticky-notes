@@ -35,6 +35,38 @@ const CHILD_OFFSET_PX = 28; // 行の文字の始まりより、これだけ右�
 const showBlockSelection = StateEffect.define();
 const selectedBlockLine = Decoration.line({class: "cm-block-selected"});
 
+export function insertFirstChild(view) {
+  const { state } = view;
+  const { doc, selection } = state;
+  const cursor = selection.main;
+  if (state.readOnly || selection.ranges.length !== 1 || !cursor.empty) return false;
+  const parent = doc.lineAt(cursor.head);
+  const background = blockBackground(parent.text);
+  if (cursor.head !== parent.to && (!background || cursor.head !== parent.from + background.from)) return false;
+  if (!isListLine(parent.text) || parent.number === doc.lines) return false;
+  const indent = indentOf(parent.text);
+  for (let number = parent.number + 1; number <= doc.lines; number++) {
+    const { text } = doc.line(number);
+    if (!text.trim()) continue;
+    const childIndent = indentOf(text);
+    if (childIndent <= indent) return false;
+    for (let node = syntaxTree(state).resolveInner(parent.from + indent, 1); node; node = node.parent) {
+      if (node.name === "FencedCode" || node.name === "CodeBlock") return false;
+    }
+    const marker = /^([-*+])(?:[ \t]+|$)/.exec(text.slice(childIndent))?.[1] ?? "-";
+    const insert = "\n" + text.slice(0, childIndent) + marker + " ";
+    // Insert after the whole parent line, including any hidden background marker.
+    view.dispatch({
+      changes: {from: parent.to, insert},
+      selection: {anchor: parent.to + insert.length},
+      scrollIntoView: true,
+      userEvent: "input",
+    });
+    return true;
+  }
+  return false;
+}
+
 /** 行 `lineNo`(1始まり)を、種類 `type` に変える。 */
 export function setBlockType(view, lineNo, type) {
   const { doc } = view.state;
@@ -197,7 +229,15 @@ export const blockHandle = ViewPlugin.fromClass(
       this.onDocDown = (e) => {
         if (this.menu && !this.menu.contains(e.target) && !this.handle.contains(e.target)) this.closeMenu();
       };
-      this.onBlur = () => { if (this.keepMenuFocus) this.closeMenu(); };
+      this.onBlur = async () => {
+        const menu = this.menu;
+        if (!menu || !this.keepMenuFocus) return;
+        const panel = view.state.facet(editorMenuPanel);
+        // Clicking the native panel can blur this WebView before the button's
+        // click arrives. The panel and its source are one focus scope.
+        if (panel && await panel.hasFocus().catch(() => false)) return;
+        if (this.menu === menu) this.closeMenu();
+      };
       this.onKey = (e) => {
         if (e.key !== "Escape") return;
         if (this.drag) { e.preventDefault(); this.endDrag(false); }
@@ -339,7 +379,8 @@ export const blockHandle = ViewPlugin.fromClass(
       m.className = "cm-block-menu";
       m.setAttribute("role", "menu");
       const [first, last] = selectedBlockRange(view.state, this.line);
-      const line = view.state.doc.line(this.line);
+      const lineNo = this.line;
+      const line = view.state.doc.line(lineNo);
       const range = view.state.selection.main;
       if (keepFocus && (range.empty || line.from >= range.to || line.to < range.from)) {
         // The mouse-selected block should also be the editor's clipboard target.
@@ -373,7 +414,7 @@ export const blockHandle = ViewPlugin.fromClass(
       const colors = document.createElement("div");
       colors.className = "cm-block-backgrounds";
       colors.setAttribute("aria-label", "ブロックの背景色");
-      const bg = blockBackground(view.state.doc.line(this.line).text)?.name ?? "none";
+      const bg = blockBackground(line.text)?.name ?? "none";
       for (const [name, label, color] of BLOCK_BACKGROUNDS) {
         const b = document.createElement("button");
         b.type = "button"; b.title = label; b.dataset.background = name;
@@ -384,7 +425,6 @@ export const blockHandle = ViewPlugin.fromClass(
         b.addEventListener("mousedown", e => e.preventDefault());
         b.addEventListener("click", () => {
           if (!isCurrent()) return;
-          const lineNo = this.line;
           this.closeMenu();
           setBlockBackground(view, lineNo, name);
           view.focus();

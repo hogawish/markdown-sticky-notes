@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.2
+
+- Restore block type and background-color clicks in the floating block menu. The menu stays open through the click and dismisses when focus leaves the note and its menu.
+- Press Enter at the end of a parent block to add a new first child at the same depth as the existing children. Existing children and grandchildren keep their parentage.
+
 ## 0.18.1
 
 - Reset an off-screen note's position from its row in the note list or from the note's own context menu. The note returns to the work area of the monitor under the pointer.

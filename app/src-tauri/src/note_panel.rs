@@ -29,6 +29,20 @@ fn validate_source(state: &AppState, window: &WebviewWindow) -> Result<(), Strin
     path_of_window(state, window).map(|_| ())
 }
 
+#[tauri::command]
+pub(super) fn note_panel_has_focus(window: WebviewWindow, state: State<'_, AppState>) -> Result<bool, String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+    validate_source(&state, &window)?;
+    let foreground = unsafe { GetForegroundWindow() };
+    if foreground.is_null() {
+        return Ok(false);
+    }
+    let panel = window.app_handle().get_webview_window(&label(window.label()));
+    Ok(window.hwnd().is_ok_and(|hwnd| hwnd.0 == foreground)
+        || panel.is_some_and(|panel| panel.hwnd().is_ok_and(|hwnd| hwnd.0 == foreground)))
+}
+
 fn linked_window(state: &AppState, window: &WebviewWindow) -> Option<usize> {
     let path = path_of_window(state, window).ok()?;
     let (root, target) = {

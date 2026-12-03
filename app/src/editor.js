@@ -10,7 +10,7 @@ import { autocompletion } from "@codemirror/autocomplete";
 import { tags as t } from "@lezer/highlight";
 import { livePreview, liveCompartment, livePreviewFlag } from "./live-preview.js";
 import { editorMenuPanel } from "./note-panel.js";
-import { blockHandle, moveBlockBy, indentBlockBy, setBlockType } from "./blocks.js";
+import { blockHandle, moveBlockBy, indentBlockBy, insertFirstChild, setBlockType } from "./blocks.js";
 import { foldExtensions, foldedTexts, refold, foldChanged } from "./folding.js";
 import { branchGuide } from "./branch-guide.js";
 import { blockBackgrounds, blockBackground } from "./block-background.js";
@@ -446,7 +446,7 @@ export function createEditor(parent, { onChange, onFolds, placeholderText, onLin
       extensions: [
         history(),
         drawSelection(),
-        Prec.highest(keymap.of([{ key: "Enter", run: exitEmptyListItem }])),
+        Prec.highest(keymap.of([{ key: "Enter", run: view => insertFirstChild(view) || exitEmptyListItem(view) }])),
         keymap.of([
           { key: "Mod-Shift-z", run: redo, preventDefault: true },
           { key: "Mod-b", run: (v) => { toggleWrap(v, "**"); return true; } },
