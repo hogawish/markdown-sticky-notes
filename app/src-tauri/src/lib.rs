@@ -2668,6 +2668,7 @@ pub fn run() {
             close_note,
             note_panel::show_note_panel,
             note_panel::hide_note_panel,
+            note_panel::note_panel_has_focus,
             note_panel::track_marking_pointer,
             note_size::reset_note_size,
             note_shelf::minimize_note,

@@ -18,6 +18,10 @@ export function createNotePanel(invoke, onError) {
     return !!active && (!element || active.element === element);
   }
 
+  function hasFocus() {
+    return invoke("note_panel_has_focus");
+  }
+
   function close(element, { hide = true } = {}) {
     if (!isOpen(element)) return;
     const current = active;
@@ -82,9 +86,11 @@ export function createNotePanel(invoke, onError) {
       const current = active;
       if (!current || current.preview) return;
       // Chromium's own select/color picker may briefly hold focus.
-      setTimeout(() => {
+      setTimeout(async () => {
         if (active === current && !current.preview && performance.now() >= (current.dismissAfter ?? 0) &&
             !doc.hasFocus() && !doc.querySelector("select:open, input:open")) {
+          if (current.keepFocus && await hasFocus().catch(() => false)) return;
+          if (active !== current) return;
           void dismiss().catch(onError);
         }
       }, Math.max(40, (current.dismissAfter ?? 0) - performance.now() + 16));
@@ -183,5 +189,5 @@ export function createNotePanel(invoke, onError) {
     }
   }
 
-  return { open, close, isOpen, dismiss, getElement: id => popup && !popup.closed ? popup.document.getElementById(id) : null };
+  return { open, close, isOpen, dismiss, hasFocus, getElement: id => popup && !popup.closed ? popup.document.getElementById(id) : null };
 }
