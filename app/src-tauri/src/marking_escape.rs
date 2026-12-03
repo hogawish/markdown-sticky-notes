@@ -55,9 +55,10 @@ pub(super) fn arm(
 
     let owner = window.label().to_owned();
     let (ready, registration) = sync_channel(0);
+    let (published, start) = sync_channel(0);
     let worker = std::thread::Builder::new()
         .name("marking-escape".into())
-        .spawn(move || run_hotkey(window, serial, scope, ready))
+        .spawn(move || run_hotkey(window, serial, scope, ready, start))
         .map_err(|err| err.to_string())?;
     let thread_id = registration
         .recv_timeout(Duration::from_millis(500))
@@ -70,6 +71,7 @@ pub(super) fn arm(
         serial,
         cancelled: false,
     });
+    published.send(()).map_err(|err| err.to_string())?;
     Ok(())
 }
 
@@ -78,6 +80,7 @@ fn run_hotkey(
     serial: u32,
     scope: [usize; 3],
     ready: SyncSender<Result<u32, String>>,
+    start: std::sync::mpsc::Receiver<()>,
 ) {
     let mut message = MSG::default();
     let no_window = std::ptr::null_mut();
@@ -110,7 +113,7 @@ fn run_hotkey(
     }
     let deadline = std::time::Instant::now() + Duration::from_secs(31);
     let thread_id = unsafe { GetCurrentThreadId() };
-    if ready.send(Ok(thread_id)).is_ok() {
+    if ready.send(Ok(thread_id)).is_ok() && start.recv().is_ok() {
         while unsafe { GetMessageW(&mut message, no_window, 0, 0) } > 0 {
             let expired = message.message == WM_TIMER
                 && (!in_scope(&scope) || std::time::Instant::now() >= deadline);

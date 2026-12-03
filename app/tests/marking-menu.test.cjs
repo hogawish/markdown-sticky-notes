@@ -231,4 +231,26 @@ test("a Windows release still selects once after the editor loses pointer captur
   release([65, -60, true]);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(actions.length, 6);
+
+  const trustedRight = {...right, isTrusted: true};
+  listeners.get("pointerdown")(trustedRight);
+  preview();
+  listeners.get("pointerup")({...trustedRight, type: "pointerup", clientX: 185, clientY: 0});
+  listeners.get("keyup")({...eventMethods, key: "Alt"});
+  assert.equal(actions.length, 6, "trusted right release waits for native validation");
+  release("cancelled");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(menu.hidden, true);
+  assert.equal(actions.length, 6, "focus loss wins over a queued DOM release");
+
+  listeners.get("pointerdown")(trustedRight);
+  preview();
+  release([65, -60, true]);
+  await new Promise(resolve => setImmediate(resolve));
+  listeners.get("keyup")({...eventMethods, key: "Alt"});
+  assert.equal(actions.length, 6, "trusted Alt release waits for native validation");
+  release("cancelled");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(menu.hidden, true);
+  assert.equal(actions.length, 6);
 });

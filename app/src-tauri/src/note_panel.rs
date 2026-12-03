@@ -86,15 +86,18 @@ pub(super) async fn track_marking_pointer(
         "right" => unsafe { if GetSystemMetrics(SM_SWAPBUTTON) == 0 { VK_RBUTTON } else { VK_LBUTTON } },
         _ => return Err("不明なマウスメニュー入力です".into()),
     };
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
+    let popup = window.app_handle().get_webview_window(&label(window.label()))
+        .and_then(|panel| panel.hwnd().ok()).map(|hwnd| hwnd.0 as usize);
+    let scope = marking_escape::scope(hwnd, popup, linked_window(&state, &window));
+    if !marking_escape::in_scope(&scope) || marking_escape::cancelled(hwnd, serial) {
+        return Ok(Some(MarkingPointerEnd::Cancelled));
+    }
     if (unsafe { GetAsyncKeyState(i32::from(input)) }) >= 0 { return Ok(None); }
     let scale = source_pixels(&window, pixel_ratio)?;
     let origin = window.inner_position().map_err(|e| e.to_string())?;
     // The press used to place the popup is also the anchor for native motion.
     let anchor = (f64::from(origin.x) + x * scale, f64::from(origin.y) + y * scale);
-    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
-    let popup = window.app_handle().get_webview_window(&label(window.label()))
-        .and_then(|panel| panel.hwnd().ok()).map(|hwnd| hwnd.0 as usize);
-    let scope = marking_escape::scope(hwnd, popup, linked_window(&state, &window));
 
     // A separate popup can receive the release before the note's WebView sees it.
     // Track just this press in screen coordinates, even when the pointer leaves both windows.

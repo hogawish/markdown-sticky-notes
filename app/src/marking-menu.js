@@ -219,7 +219,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     window.clearTimeout(current.previewTimer);
     showPreview(current);
     current.tracking = true;
-    void trackPointer(current.anchor, current.serial, "alt").catch(() => null).then(result => {
+    void trackPointer(current.anchor, current.serial, "alt").catch(() => "cancelled").then(result => {
       current.tracking = false;
       if (gesture !== current) return;
       if (result === "cancelled") { cancel(); return; }
@@ -278,6 +278,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     const current = {
       id: event.pointerId,
       button: event.button,
+      trusted: event.isTrusted,
       serial: ++serial,
       anchor: {x: event.clientX, y: event.clientY},
       layout,
@@ -287,10 +288,11 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     current.previewTimer = window.setTimeout(() => showPreview(current), 140);
     if (altRight) current.expiry = window.setTimeout(cancel, 31000);
     current.tracking = true;
-    void trackPointer(current.anchor, current.serial, altRight ? "right" : "middle").catch(() => null).then(result => {
-      current.tracking = false;
-      if (gesture !== current || current.altPhase) return;
+    void trackPointer(current.anchor, current.serial, altRight ? "right" : "middle").catch(() => "cancelled").then(result => {
+      if (gesture !== current) return;
       if (result === "cancelled") { cancel(); return; }
+      if (current.altPhase) return;
+      current.tracking = false;
       const release = result?.released;
       if (current.button === 1) {
         current.nativeRelease = release;
@@ -299,7 +301,9 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
         else current.releaseTimer = window.setTimeout(() => completeMiddle(current), 60);
         return;
       }
-      const position = release ?? current.domRelease;
+      const dom = current.domRelease;
+      const position = release && dom && directionOf(dom[0], dom[1], current.layout.mode)
+        ? [dom[0], dom[1], release[2]] : release ?? dom;
       if (position) buttonReleased(position[0], position[1], position[2]);
       else if (current.lost) cancel();
     });
@@ -320,6 +324,10 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
         (event.type === "pointerup" && event.pointerId !== gesture.id)) return;
     consume(event);
     const position = [event.clientX - gesture.anchor.x, event.clientY - gesture.anchor.y];
+    if (gesture.button === 2 && gesture.trusted && gesture.tracking) {
+      gesture.domRelease = [...position, event.altKey];
+      return;
+    }
     // For real middle-button input, keep the preview up until Windows
     // observes the physical release, even if WebView2 drops pointer capture.
     if (gesture.button === 1 && event.isTrusted && (gesture.tracking || gesture.releaseTimer !== undefined)) {
@@ -352,7 +360,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     if (gesture.altPhase) {
       const current = gesture;
       if (!current.tracking) chooseDirection(...current.position);
-      else current.releaseTimer = window.setTimeout(() => {
+      else if (!current.trusted) current.releaseTimer = window.setTimeout(() => {
         if (gesture === current) chooseDirection(...current.position);
       }, 60);
     }
