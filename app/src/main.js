@@ -31,6 +31,27 @@ let archiveConfirmation = null;
 let archiveTimer;
 let contextFolderId=null;
 let contextNotePath=null;
+let contextResetNotes=[];
+$("list-reset-note-position").addEventListener("click", async () => {
+  const notes = contextResetNotes;
+  $("note-context-menu").hidePopover();
+  if (bulkRunning || !notes.length) return;
+  bulkRunning = true;
+  updateSelection(selectNotes(cachedNotes, filters));
+  try {
+    const failures = notes.length === 1
+      ? (await invoke("reset_note_position", {path: notes[0].path}), [])
+      : await invoke("reset_note_positions", {paths: notes.map(note => note.path)});
+    await refresh();
+    showError(failures.map(([path, error]) =>
+      `${notes.find(note => note.path === path)?.title ?? path}：${error}`).join("\n"));
+  } catch (error) {
+    showError("位置を戻せません: " + error);
+  } finally {
+    bulkRunning = false;
+    renderNotes();
+  }
+});
 document.getElementById('list-copy-note-link').addEventListener('click',async()=>{
   $('note-context-menu').hidePopover();
   try{await navigator.clipboard.writeText(await invoke('note_link',{path:contextNotePath}));showError('');}
@@ -129,6 +150,10 @@ function renderNotes() {
     li.addEventListener('contextmenu',event=>{
       if(event.target.closest('.note-body-preview,input,button,select'))return;
       event.preventDefault();contextNotePath=n.path;
+      contextResetNotes = selected.has(n.path) ? notes.filter(note => selected.has(note.path)) : [n];
+      const reset = $("list-reset-note-position");
+      reset.textContent = contextResetNotes.length > 1 ? "選択した付箋の位置をリセット" : "位置をリセット";
+      reset.disabled = bulkRunning;
       const menu=$('note-context-menu');menu.showPopover();
       menu.style.left=Math.max(4,Math.min(event.clientX,innerWidth-menu.offsetWidth-4))+'px';
       menu.style.top=Math.max(4,Math.min(event.clientY,innerHeight-menu.offsetHeight-4))+'px';

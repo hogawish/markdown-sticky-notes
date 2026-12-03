@@ -856,6 +856,7 @@ document.addEventListener("contextmenu", event => {
   event.stopPropagation();
   arrangeOptions.hidden = true;
   const selected = hasDragSelection();
+  $("reset-note-position").textContent = selected ? "選択した付箋の位置をリセット" : "位置をリセット";
   $("merge-selected").hidden = !selected;
   $("minimize-selected").hidden = !selected;
   $("arrange-open").hidden = !selected;
@@ -890,6 +891,18 @@ $("reset-note-size").addEventListener("click", async () => {
   panel.close(arrangeMenu);
   try { await invoke("reset_note_size"); }
   catch (error) { setStatus("大きさを戻せません: " + error); }
+});
+$("reset-note-position").addEventListener("click", async () => {
+  const selected = hasDragSelection();
+  panel.close(arrangeMenu);
+  try {
+    if (!selected) await invoke("reset_note_position");
+    else {
+      const failures = await invoke("reset_note_positions");
+      if (failures.length) setStatus(`${failures.length}枚の位置を戻せません: ${failures[0][1]}`);
+    }
+  }
+  catch (error) { setStatus("位置を戻せません: " + error); }
 });
 $("layer-order-open").addEventListener("click", async()=>{
   panel.close(arrangeMenu);
