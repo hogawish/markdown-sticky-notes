@@ -17,6 +17,9 @@ bindMarkingMenu({
   listenMotion: callback => {
     void shelfWindow.listen("sticky-marking-motion", ({payload}) => callback(payload)).catch(console.error);
   },
+  listenCancel: callback => {
+    void shelfWindow.listen("sticky-marking-cancelled", ({payload}) => callback(payload)).catch(console.error);
+  },
 });
 await shelfWindow.listen("sticky-dismiss-note-panel", () => void panel.dismiss().catch(console.error));
 

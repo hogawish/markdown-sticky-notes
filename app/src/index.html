@@ -111,25 +111,25 @@
       </select>
       <label for="marking-mode">方向数</label>
       <select id="marking-mode"><option value="4">4方向</option><option value="8">8方向</option></select>
-      <div class="marking-assignments">
-        <label>↑ 上 <select data-direction="up"></select></label>
-        <label>→ 右 <select data-direction="right"></select></label>
-        <label>↓ 下 <select data-direction="down"></select></label>
-        <label>← 左 <select data-direction="left"></select></label>
-        <label hidden>↗ 右上 <select data-direction="up-right"></select></label>
-        <label hidden>↘ 右下 <select data-direction="down-right"></select></label>
-        <label hidden>↙ 左下 <select data-direction="down-left"></select></label>
-        <label hidden>↖ 左上 <select data-direction="up-left"></select></label>
+      <div class="marking-grid marking-assignments" role="group" aria-label="付箋の方向別割り当て">
+        <label data-direction="up"><span aria-hidden="true">↑</span><select data-direction="up" aria-label="上"></select></label>
+        <label data-direction="right"><span aria-hidden="true">→</span><select data-direction="right" aria-label="右"></select></label>
+        <label data-direction="down"><span aria-hidden="true">↓</span><select data-direction="down" aria-label="下"></select></label>
+        <label data-direction="left"><span aria-hidden="true">←</span><select data-direction="left" aria-label="左"></select></label>
+        <label data-direction="up-right" hidden><span aria-hidden="true">↗</span><select data-direction="up-right" aria-label="右上"></select></label>
+        <label data-direction="down-right" hidden><span aria-hidden="true">↘</span><select data-direction="down-right" aria-label="右下"></select></label>
+        <label data-direction="down-left" hidden><span aria-hidden="true">↙</span><select data-direction="down-left" aria-label="左下"></select></label>
+        <label data-direction="up-left" hidden><span aria-hidden="true">↖</span><select data-direction="up-left" aria-label="左上"></select></label>
       </div>
       <button type="button">既定に戻す</button>
       <div role="status"></div>
       <details id="shelf-marking-settings">
         <summary>最小化バーの割り当て</summary>
-        <div class="marking-assignments">
-          <label>↑ 上 <select data-direction="up"></select></label>
-          <label>→ 右 <select data-direction="right"></select></label>
-          <label>↓ 下 <select data-direction="down"></select></label>
-          <label>← 左 <select data-direction="left"></select></label>
+        <div class="marking-grid marking-assignments" role="group" aria-label="最小化バーの方向別割り当て">
+          <label data-direction="up"><span aria-hidden="true">↑</span><select data-direction="up" aria-label="上"></select></label>
+          <label data-direction="right"><span aria-hidden="true">→</span><select data-direction="right" aria-label="右"></select></label>
+          <label data-direction="down"><span aria-hidden="true">↓</span><select data-direction="down" aria-label="下"></select></label>
+          <label data-direction="left"><span aria-hidden="true">←</span><select data-direction="left" aria-label="左"></select></label>
         </div>
         <button type="button">既定に戻す</button>
         <div role="status"></div>

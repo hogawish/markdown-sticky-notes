@@ -76,8 +76,14 @@ export function bindMarkingSettings(section, storage, shelf = false) {
   const fields = [...section.querySelectorAll(":scope > .marking-assignments select[data-direction]")];
   const mode = section.querySelector("#marking-mode");
   const trigger = section.querySelector("#marking-trigger");
+  const captions = new Map();
   for (const field of fields) {
     const doc = field.ownerDocument;
+    const caption = doc.createElement("span");
+    caption.className = "marking-assignment-caption";
+    caption.setAttribute("aria-hidden", "true");
+    field.before(caption);
+    captions.set(field, caption);
     field.replaceChildren(...Object.entries(shelf ? shelfActions : markingActions).map(([value, label]) => {
       const option = doc.createElement("option");
       option.value = value;
@@ -92,6 +98,8 @@ export function bindMarkingSettings(section, storage, shelf = false) {
     if (trigger) trigger.value = saved.trigger;
     for (const field of fields) {
       field.value = saved[field.dataset.direction];
+      field.title = field.selectedOptions[0]?.textContent ?? "";
+      captions.get(field).textContent = field.title;
       field.closest("label").hidden = saved.mode === 4 && !fourDirections.includes(field.dataset.direction);
     }
     status.textContent = "";
@@ -115,7 +123,7 @@ export function bindMarkingSettings(section, storage, shelf = false) {
   return refresh;
 }
 
-export function bindMarkingMenu({ document, window, menu, panel, storage, canOpen, available, execute, trackPointer, listenMotion, shelf = false }) {
+export function bindMarkingMenu({ document, window, menu, panel, storage, canOpen, available, execute, trackPointer, listenMotion, listenCancel, shelf = false }) {
   const buttons = [...menu.querySelectorAll("button[data-direction]")];
   let gesture;
   let consumedButton;
@@ -187,6 +195,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     current.previewRequested = true;
     void panel.open(menu, {
       anchor: current.anchor, width: 336, centered: true, preview: true,
+      markingSerial: current.serial, markingAlt: current.button === 2,
       isCurrent: () => gesture === current,
     }).then(geometry => {
       if (gesture !== current) return;
@@ -210,9 +219,11 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     window.clearTimeout(current.previewTimer);
     showPreview(current);
     current.tracking = true;
-    void trackPointer(current.anchor, current.serial, "alt").catch(() => null).then(release => {
+    void trackPointer(current.anchor, current.serial, "alt").catch(() => null).then(result => {
       current.tracking = false;
       if (gesture !== current) return;
+      if (result === "cancelled") { cancel(); return; }
+      const release = result?.released;
       if (release) chooseDirection(release[0], release[1]);
       else if (current.altEnded) chooseDirection(...current.position);
     });
@@ -230,6 +241,9 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     // Use the local pointer while it is delivering motion. Screen coordinates
     // keep tracking alive when the pointer has left the WebView.
     if (gesture?.serial === serial && Date.now() - (gesture.lastLocalMotion ?? 0) >= 80) point(gesture, dx, dy);
+  });
+  listenCancel(serial => {
+    if (gesture?.serial === serial) cancel();
   });
 
   const consume = event => {
@@ -273,9 +287,11 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     current.previewTimer = window.setTimeout(() => showPreview(current), 140);
     if (altRight) current.expiry = window.setTimeout(cancel, 31000);
     current.tracking = true;
-    void trackPointer(current.anchor, current.serial, altRight ? "right" : "middle").catch(() => null).then(release => {
+    void trackPointer(current.anchor, current.serial, altRight ? "right" : "middle").catch(() => null).then(result => {
       current.tracking = false;
       if (gesture !== current || current.altPhase) return;
+      if (result === "cancelled") { cancel(); return; }
+      const release = result?.released;
       if (current.button === 1) {
         current.nativeRelease = release;
         if (current.domRelease || (current.lost && release)) completeMiddle(current);

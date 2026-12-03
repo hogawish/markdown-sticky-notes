@@ -188,10 +188,12 @@ button.primary:hover { background: #ffcc1a; }
 #folders { display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px; border-bottom: 1px solid #eee; font-size: 12px; }
 #folder-chips { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; }
 #settings-dialog { width: min(420px, 90vw); }
-.marking-assignments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin-block: 6px; }
-.marking-assignments label { display: grid; gap: 2px; }
-.marking-assignments label[hidden] { display: none; }
-.marking-assignments select { width: 100%; }
+.marking-assignments { margin-block: 8px; border-radius: 6px; background: #fffdf5; }
+.marking-assignments label { position: relative; display: grid; place-content: center; justify-items: center; gap: 2px; min-width: 0; min-height: 50px; padding: 4px 5px; border-radius: 4px; background: #fff4d0; text-align: center; }
+.marking-assignments label:is(:hover, :focus-within) { background: #f4d676; }
+.marking-assignments label:focus-within { outline: 2px solid #916e23; outline-offset: -2px; }
+.marking-assignment-caption { max-width: 100%; overflow-wrap: anywhere; }
+body.list .marking-assignments select { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; opacity: 0; cursor: pointer; }
 .settings-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .settings-header h2 { margin: 0; font-size: 16px; }
 .image-cleanup { margin-top: 12px; padding: 8px 10px; border: 1px solid #e8dfc8; border-radius: 8px; font-size: 12px; }
@@ -385,17 +387,17 @@ dialog::backdrop { background: #0005; }
 .merge-window .note-group-dialog { box-sizing: border-box; max-height: 95vh; width: 95vw; }
 /* Menus rendered in a separate WebView use the same controls as the note. */
 .note-menu-panel { background: #fffdf5; overflow: auto; font-size: 13px; }
-#marking-menu:not([hidden]) {
+.marking-grid:not([hidden]) {
   display: grid;
   grid-template: repeat(3, 1fr) / repeat(3, minmax(0, 1fr));
   grid-template-areas: "up-left up up-right" "left center right" "down-left down down-right";
   align-items: center;
   gap: 6px;
-  height: 176px;
   padding: 8px;
   border: 1px solid #c6b889;
 }
-#marking-menu::after {
+#marking-menu { height: 176px; }
+.marking-grid::after {
   content: "";
   grid-area: center;
   place-self: center;
@@ -405,18 +407,18 @@ dialog::backdrop { background: #0005; }
   background: #88784f;
 }
 #marking-menu button { min-height: 42px; background: #fff4d0; padding: 3px; }
-#marking-menu button[hidden] { display: none; }
+.marking-grid > [hidden] { display: none; }
 #marking-menu button:not(:disabled):is(:hover, :focus-visible, .armed) { background: #f4d676; }
 #marking-menu button.armed { outline: 2px solid #916e23; outline-offset: -2px; }
 #marking-menu button:disabled { opacity: .45; cursor: default; }
-#marking-menu [data-direction="up"] { grid-area: up; }
-#marking-menu [data-direction="right"] { grid-area: right; }
-#marking-menu [data-direction="down"] { grid-area: down; }
-#marking-menu [data-direction="left"] { grid-area: left; }
-#marking-menu [data-direction="up-right"] { grid-area: up-right; }
-#marking-menu [data-direction="down-right"] { grid-area: down-right; }
-#marking-menu [data-direction="down-left"] { grid-area: down-left; }
-#marking-menu [data-direction="up-left"] { grid-area: up-left; }
+.marking-grid > [data-direction="up"] { grid-area: up; }
+.marking-grid > [data-direction="right"] { grid-area: right; }
+.marking-grid > [data-direction="down"] { grid-area: down; }
+.marking-grid > [data-direction="left"] { grid-area: left; }
+.marking-grid > [data-direction="up-right"] { grid-area: up-right; }
+.marking-grid > [data-direction="down-right"] { grid-area: down-right; }
+.marking-grid > [data-direction="down-left"] { grid-area: down-left; }
+.marking-grid > [data-direction="up-left"] { grid-area: up-left; }
 .note-menu-panel > :is(#arrange-menu, #display-menu, #link-menu, #archive-menu, #palette, #tpalette, dialog[open]) {
   position: static; inset: auto; margin: 0; width: 100%; max-width: none; height: auto; max-height: none;
   padding: 7px; border: 1px solid #a69c85; border-radius: 0; color: #222; background: #fffdf5;

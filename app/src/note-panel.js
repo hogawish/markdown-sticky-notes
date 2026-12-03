@@ -36,7 +36,7 @@ export function createNotePanel(invoke, onError) {
     if ((current.centered || current.keepFocus) && hide) {
       // A queued native show may still be in flight. Keep its contents until
       // Windows confirms the window is hidden so it cannot flash empty.
-      closing = native("hide_note_panel").catch(onError).finally(() => {
+      closing = native("hide_note_panel", {markingSerial: current.markingSerial}).catch(onError).finally(() => {
         closing = undefined;
         restore();
       });
@@ -122,9 +122,10 @@ export function createNotePanel(invoke, onError) {
     return opening;
   }
 
-  async function mountPanel(element, { anchor, width = 252, extras = [], mount, onDismiss, onClose, centered, preview, keepFocus, isCurrent }) {
+  async function mountPanel(element, { anchor, width = 252, extras = [], mount, onDismiss, onClose, centered, preview, keepFocus, isCurrent, markingSerial, markingAlt }) {
     try {
-      if (active && !(await dismiss({hide: false}))) return;
+      if (active && !(await dismiss({hide: active.markingSerial !== undefined}))) return;
+      if (closing) await closing;
       const doc = await childDocument();
       if (isCurrent?.() === false) return;
       const home = document.createComment("付箋メニュー");
@@ -133,7 +134,7 @@ export function createNotePanel(invoke, onError) {
       if (popover !== null) element.removeAttribute("popover");
       const current = {
         element, home, popover, hidden: element.hidden, anchor, onDismiss, onClose, centered, isCurrent,
-        preview: !!preview, keepFocus: !!keepFocus,
+        preview: !!preview, keepFocus: !!keepFocus, markingSerial,
         extras: extras.map(extra => {
           const marker = document.createComment("確認");
           extra.before(marker);
@@ -150,7 +151,7 @@ export function createNotePanel(invoke, onError) {
         const height = Math.ceil(element.getBoundingClientRect().height);
         return native("show_note_panel", {
           x: Math.round(current.anchor.x), y: Math.round(current.anchor.y), width, height, focus, centered, preview: current.preview,
-          pixelRatio: window.devicePixelRatio, keepFocus: current.keepFocus,
+          pixelRatio: window.devicePixelRatio, keepFocus: current.keepFocus, markingSerial, markingAlt,
         }, () => active === current && current.isCurrent?.() !== false);
       };
       current.focus = () => {

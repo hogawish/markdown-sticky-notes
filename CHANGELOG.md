@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.0
+
+- Press Esc to cancel the mouse menu without executing an action. With Alt held, the menu handles Alt+Esc while it is open so the note keeps its foreground position.
+- Configure mouse-menu actions in a directional layout that matches the menu. The note menu supports four or eight directions, and the minimized-note menu keeps its own assignments.
+
 ## 0.14.0
 
 - Add a configurable four- or eight-direction note menu. Open it with Alt+right-click and select with a click, a right-button gesture, or by moving while holding Alt and then releasing Alt. Highlights follow the visible item under the pointer.

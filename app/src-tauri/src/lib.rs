@@ -43,6 +43,7 @@ mod note_placement;
 mod placement_feedback;
 mod note_shelf;
 mod note_panel;
+mod marking_escape;
 mod note_size;
 mod note_displays;
 mod folder_move;
@@ -2445,6 +2446,9 @@ pub fn run() {
         .on_menu_event(note_shelf::on_menu_event)
         .on_window_event(|window, event| {
             let label = window.label().to_string();
+            if matches!(event, WindowEvent::Destroyed) {
+                marking_escape::release(label.strip_prefix("panel-").unwrap_or(&label), None);
+            }
             if let Some(note_label) = label.strip_prefix("panel-") {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
