@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.3
+
+- Keep text selection visible on blocks with a background color by drawing a translucent highlight over their backgrounds.
+
 ## 0.18.2
 
 - Restore block type and background-color clicks in the floating block menu. The menu stays open through the click and dismisses when focus leaves the note and its menu.

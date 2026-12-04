@@ -150,6 +150,14 @@ body.note[data-toolbar-position="bottom"] :is(#display-menu, #link-menu) { inset
 .cm-link-pop button[type="submit"] { background: #ffd84a; }
 .cm-editor .cm-line.cm-quote-line { border-left: 3px solid rgba(0, 0, 0, .3); padding-left: 8px; }
 
+/* CodeMirror's selection normally sits behind the line's background. */
+#editor .cm-selectionLayer {
+  z-index: 1 !important;
+  pointer-events: none;
+}
+#editor .cm-selectionLayer .cm-selectionBackground { background: rgb(74 107 177 / 27%); }
+#editor .cm-focused .cm-selectionLayer .cm-selectionBackground { background: rgb(62 112 221 / 42%); }
+
 /* ブロックのつまみ(⋮⋮)と、種類のメニュー(blocks.js) */
 /* 左から順に、トグルの列(13px) → つまみ → 文字 */
 .cm-fold-marker { display: inline-block; font-size: inherit; line-height: 1; padding: 0; margin-inline-end: .45em; opacity: .7; user-select: none; }
