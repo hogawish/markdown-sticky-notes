@@ -1,4 +1,6 @@
 import {EditorView, WidgetType} from "@codemirror/view";
+import {Annotation} from "@codemirror/state";
+import {ensureSyntaxTree} from "@codemirror/language";
 import {isolateHistory} from "@codemirror/commands";
 import {imagePreview} from "./live-preview.js";
 
@@ -12,6 +14,45 @@ function pngData(blob) {
 }
 
 export function noteImages({invoke, setStatus, canPaste, pasteImage, readImage = relative => invoke("read_image", {relative})}) {
+  const openLinks = new Set();
+  const viewerUpdate = Annotation.define();
+
+  function linkedImage(state, {from, to, markdown, removed}) {
+    if (removed || state.sliceDoc(from, to) !== markdown) return false;
+    const tree = ensureSyntaxTree(state, to, 100);
+    for (let node = tree?.resolveInner(from, 1); node; node = node.parent) {
+      if (node.name === "Image" && node.from === from && node.to === to) return true;
+    }
+    return false;
+  }
+
+  async function saveViewerLink(view, link, alt, {viewer, attempt, relative}) {
+    let error = null;
+    try {
+      if (!canPaste()) throw Error("付箋が別の操作中です。もう一度保存してください");
+      if (!linkedImage(view.state, link)) {
+        throw Error("元の画像リンクが変更されました");
+      }
+      const result = await pasteImage(() => {
+        const {from, to, markdown} = link;
+        const insert = `![${alt}](${relative})`;
+        if (insert === markdown) return;
+        view.dispatch({
+          changes: {from, to, insert},
+          annotations: [isolateHistory.of("full"), viewerUpdate.of(link)],
+          userEvent: "input",
+        });
+        link.to = from + insert.length;
+        link.markdown = insert;
+      });
+      if (!result) throw Error("付箋への保存を確認できません。付箋のメッセージを確認してください");
+      if (!linkedImage(view.state, link)) throw Error("保存中に画像リンクが変更されました");
+    } catch (cause) {
+      error = cause.message ?? String(cause);
+    }
+    await invoke("finish_viewer_annotation", {viewer, attempt, error});
+  }
+
   class Thumbnail extends WidgetType {
     constructor(relative, alt, from) {
       super();
@@ -80,12 +121,20 @@ export function noteImages({invoke, setStatus, canPaste, pasteImage, readImage =
         view.requestMeasure();
       });
       enlarge.addEventListener("click", async () => {
+        const link = {from: this.from, to: this.from + this.markdown.length, markdown: this.markdown};
+        if (view.state.sliceDoc(link.from, link.to) !== link.markdown) return;
         enlarge.disabled = true;
+        openLinks.add(link);
         try {
-          await invoke("open_image_viewer", {relative: this.relative});
+          const channel = new window.__TAURI__.core.Channel();
+          channel.onmessage = request => {
+            void saveViewerLink(view, link, this.alt, request).catch(error => setStatus(String(error)));
+          };
+          await invoke("open_image_viewer", {relative: this.relative, onSave: channel});
         } catch (error) {
           setStatus("画像を開けません: " + error);
         } finally {
+          openLinks.delete(link);
           enlarge.disabled = false;
         }
       });
@@ -99,6 +148,22 @@ export function noteImages({invoke, setStatus, canPaste, pasteImage, readImage =
 
   return [
     imagePreview.of((relative, alt, from) => new Thumbnail(relative, alt, from)),
+    EditorView.updateListener.of(update => {
+      if (!update.docChanged || !openLinks.size) return;
+      for (const transaction of update.transactions) {
+        const {changes} = transaction;
+        if (changes.empty) continue;
+        const own = transaction.annotation(viewerUpdate);
+        for (const link of openLinks) {
+          if (link.removed || link === own) continue;
+          changes.iterChangedRanges((from, to) => {
+            if (from < link.to && to > link.from) link.removed = true;
+          });
+          link.from = changes.mapPos(link.from, 1);
+          link.to = changes.mapPos(link.to, -1);
+        }
+      }
+    }),
     EditorView.domEventHandlers({
       paste(event, view) {
         const file = Array.from(event.clipboardData?.files ?? []).find(item => item.type === "image/png");

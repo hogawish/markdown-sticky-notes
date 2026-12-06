@@ -43,6 +43,7 @@ mod note_placement;
 mod placement_feedback;
 mod note_shelf;
 mod note_panel;
+mod screenshot;
 mod marking_escape;
 mod note_size;
 mod note_displays;
@@ -2462,6 +2463,7 @@ pub fn run() {
             let app = window.app_handle();
             let st = app.state::<AppState>();
             if matches!(event, WindowEvent::Destroyed) {
+                attachments::forget_viewer_source(app, &label);
                 note_shelf::remove(app, &label);
                 note_size::remove(app, &label);
                 if let Some(panel) = app.get_webview_window(&note_panel::label(&label)) { let _ = panel.destroy(); }
@@ -2653,10 +2655,14 @@ pub fn run() {
             note_init,
             read_note,
             attachments::save_image,
+            screenshot::capture_note_image,
             attachments::read_image,
             attachments::read_image_from_list,
             attachments::open_image_viewer,
             attachments::read_viewer_image,
+            attachments::read_viewer_overlay,
+            attachments::save_viewer_annotation,
+            attachments::finish_viewer_annotation,
             attachments::unused_images,
             attachments::trash_unused_images,
             note_export::export_notes,

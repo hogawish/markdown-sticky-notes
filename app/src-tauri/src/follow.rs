@@ -266,7 +266,7 @@ pub fn parked(hwnd: usize) -> bool {
 }
 
 fn show_note_flag(hwnd: usize) -> u32 {
-    if parked(hwnd) { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW }
+    if parked(hwnd) || super::screenshot::hides_note(hwnd) { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW }
 }
 
 pub fn available(hwnd: usize) -> bool { unsafe { IsWindowVisible(hwnd as HWND) != 0 && IsIconic(hwnd as HWND) == 0 } }
@@ -524,7 +524,7 @@ pub fn place_note(hwnd: usize, anchor: usize, target: usize, (x,y): (i32,i32), p
         }
         let same_position=rect(hwnd).is_some_and(|r|r.left==x&&r.top==y);
         let hidden=IsWindowVisible(note)==0;
-        let visibility = match (hidden, parked(hwnd)) {
+        let visibility = match (hidden, parked(hwnd) || super::screenshot::hides_note(hwnd)) {
             (true, false) => SWP_SHOWWINDOW,
             (false, true) => SWP_HIDEWINDOW,
             _ => 0,
