@@ -7,6 +7,7 @@ import { bindNoteParent } from "./note-parent.js";
 import { choices } from "./list-model.js";
 import { createEditor, TEXT_COLORS } from "./editor.js";
 import { noteImages } from "./note-images.js";
+import { imageBlockInsertion } from "./blocks.js";
 import { COLORS, paintPaper, paperHex, paperBorder, frameColor, readAppearancePresets, writeAppearancePresets, renderStyleManager } from "./appearance.js";
 
 const { invoke } = window.__TAURI__.core;
@@ -443,6 +444,17 @@ window.__TAURI__.window.getCurrentWindow().listen("sticky-links-cleared", () => 
 });
 
 $("editor").inert = true;
+async function pasteNoteImage(insert) {
+  if (!note || closing) return;
+  closing = true;
+  try {
+    if (await insert() !== false) await save();
+  } catch (error) {
+    setStatus("画像を貼り付けられません: " + error);
+  } finally {
+    closing = false;
+  }
+}
 const ed = createEditor($("editor"), {
   floatingPanel: panel,
   onLinkError: setStatus,
@@ -450,17 +462,7 @@ const ed = createEditor($("editor"), {
     invoke,
     setStatus,
     canPaste: () => Boolean(note) && !closing,
-    async pasteImage(insert) {
-      closing = true;
-      try {
-        await insert();
-        await save();
-      } catch (error) {
-        setStatus("画像を貼り付けられません: " + error);
-      } finally {
-        closing = false;
-      }
-    },
+    pasteImage: pasteNoteImage,
   }),
   placeholderText: "ここに書く(/ で書式、@ で日付、URLは Ctrl+クリックで開く)",
   onChange() {
@@ -483,6 +485,22 @@ const ed = createEditor($("editor"), {
   },
 });
 window.__stickyEditor = ed;  // 試験用
+function captureNoteImage(menuClosed, anchor = ed.view.state) {
+  if (!note || closing || attachmentAction) return;
+  const view = ed.view;
+  void pasteNoteImage(async () => {
+    await menuClosed;
+    if (view.state.doc !== anchor.doc) throw Error("本文が変わりました。もう一度撮影してください");
+    const relative = await invoke("capture_note_image");
+    if (!relative) return false;
+    if (view.state.doc !== anchor.doc) throw Error("撮影中に本文が変わりました");
+    const {from, to, insert, cursor} = imageBlockInsertion(anchor, anchor.selection.main.head, `![スクショ](${relative})`);
+    view.dispatch({changes: {from, to, insert}, selection: {anchor: cursor}, scrollIntoView: true, userEvent: "input.paste"});
+    view.focus();
+    return true;
+  });
+}
+$("capture-note-image").addEventListener("click", () => captureNoteImage(closeMenu("display-menu")));
 let lastFolds = "[]";
 const foldKey = () => "sticky.fold." + note.path;
 function loadFolds() {
@@ -826,10 +844,11 @@ bindMarkingMenu({
   document, window, menu: $("marking-menu"), panel, storage: localStorage,
   canOpen: event => !!note && !closing && !attachmentAction &&
     !event.target.closest("input, textarea, select, dialog, [popover]"),
-  available: action => action === "minimizeBranch" || (action === "archive" && !archived) || (Object.hasOwn(markingButtons, action) &&
+  available: action => action === "capture" || action === "minimizeBranch" || (action === "archive" && !archived) || (Object.hasOwn(markingButtons, action) &&
     !$(markingButtons[action]).disabled && (action !== "tab" || !!currentTabLink) &&
     (action !== "minimizeSelection" || hasDragSelection())),
-  execute: action => {
+  execute: (action, menuClosed) => {
+    if (action === "capture") return captureNoteImage(menuClosed);
     if (action === "archive") return archiveSafely(true);
     if (action === "minimizeBranch") return manageBranch(action);
     $(markingButtons[action]).click();
@@ -844,18 +863,31 @@ bindMarkingMenu({
       .catch(error => setStatus(String(error)));
   },
 });
+let rightClickState;
+let contextState;
+document.addEventListener("pointerdown", event => {
+  rightClickState = event.button === 2 ? ed.view.state : undefined;
+}, {capture: true});
+$("capture-note-image-context").addEventListener("click", () => {
+  const state = contextState;
+  captureNoteImage(panel.close(arrangeMenu), state);
+});
 document.addEventListener("contextmenu", event => {
   const target = event.target;
+  const state = rightClickState ?? ed.view.state;
+  rightClickState = undefined;
+  if (!note || event.defaultPrevented ||
+      target.closest("#attach, input, textarea, select, dialog, [popover]")) return;
   // An undersized window can leave only a sliver of a button visible.
   // Keep the editor's context menu at the minimum size despite DPI rounding.
   const needsRecovery = innerWidth < 158 || innerHeight < 98;
-  const noteControls = target.closest("#bar, #foot") &&
-    !target.closest("#attach, input, textarea, select, [contenteditable='true']");
-  if (!needsRecovery && !noteControls && !isDragSurface(target)) return;
+  if (!needsRecovery && target.closest(".cm-content") && !state.selection.main.empty) return;
   event.preventDefault();
   event.stopPropagation();
+  contextState = state;
   arrangeOptions.hidden = true;
   const selected = hasDragSelection();
+  $("capture-note-image-context").disabled = closing || !!attachmentAction;
   $("reset-note-position").textContent = selected ? "選択した付箋の位置をリセット" : "位置をリセット";
   $("merge-selected").hidden = !selected;
   $("minimize-selected").hidden = !selected;
@@ -867,12 +899,13 @@ document.addEventListener("contextmenu", event => {
     anchor: {x: event.clientX, y: event.clientY},
     width: 266,
     onClose: () => {
+      contextState = undefined;
       cancelGroupHold();
       resetGroupArchive();
       trashSelected.hidden = true;
     },
   });
-}, {capture: true});
+});
 $("select-note-branch").addEventListener("click", () => manageBranch("selectBranch"));
 $("minimize-selected").addEventListener("click", () => manageBranch("minimizeSelection"));
 $("copy-note-reference").addEventListener("click", async event => {

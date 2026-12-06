@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.0
+
+- Capture a screen region directly from a note's menu or an assigned mouse-menu action. The image is inserted after the active block and its children.
+- Annotate attachments with a pen, rectangles, ellipses, arrows, and inline text. Reposition and recolor the annotations, or use Ctrl+T to resize them with corner and edge handles.
+- Save annotations as a viewable PNG that also carries the original image and editable layers. Reopen the image to continue editing.
+
 ## 0.18.3
 
 - Keep text selection visible on blocks with a background color by drawing a translucent highlight over their backgrounds.

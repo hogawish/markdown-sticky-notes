@@ -2,6 +2,22 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const model = import('../src/block-model.js');
 
+test('screenshots go beside the cursor block and outside its descendants or code', async () => {
+  const [{imageBlockInsertion}, {EditorState}, {markdown}] = await Promise.all([
+    import('../src/blocks.js'), import('@codemirror/state'), import('@codemirror/lang-markdown'),
+  ]);
+  const image = '![スクショ](attachments/test.png)';
+  function insert(doc, caret) {
+    const state = EditorState.create({doc, extensions: markdown()});
+    const {from, to, insert, cursor} = imageBlockInsertion(state, doc.indexOf(caret), image);
+    return state.update({changes: {from, to, insert}, selection: {anchor: cursor}}).newDoc.toString();
+  }
+  assert.equal(insert('first\nsecond\nthird', 'second'), `first\nsecond\n\n${image}\n\nthird`);
+  assert.equal(insert('- parent\n  - child\n    - grandchild\n  - next', 'child'), `- parent\n  - child\n    - grandchild\n  - ${image}\n  - next`);
+  assert.equal(insert('- parent\n  \n  - next', '  '), `- parent\n  - ${image}\n  - next`);
+  assert.equal(insert('~~~js\nconst a = 1', 'const'), `${image}\n\n~~~js\nconst a = 1`);
+});
+
 test('the handle converts all selected lines in one undo without changing fenced code or the next line', async () => {
   const [{selectedBlockRange, setSelectedBlockTypes}, {EditorState}, {markdown}, {history, undo}] = await Promise.all([
     import('../src/blocks.js'), import('@codemirror/state'), import('@codemirror/lang-markdown'), import('@codemirror/commands'),

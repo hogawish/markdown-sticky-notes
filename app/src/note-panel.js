@@ -44,10 +44,10 @@ export function createNotePanel(invoke, onError) {
         closing = undefined;
         restore();
       });
-    } else {
-      restore();
-      if (hide) void native("hide_note_panel").catch(onError);
+      return closing;
     }
+    restore();
+    if (hide) return native("hide_note_panel").catch(onError);
   }
 
   async function dismiss({ hide = true } = {}) {

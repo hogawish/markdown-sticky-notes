@@ -43,6 +43,7 @@ mod note_placement;
 mod placement_feedback;
 mod note_shelf;
 mod note_panel;
+mod screenshot;
 mod marking_escape;
 mod note_size;
 mod note_displays;
@@ -2653,10 +2654,13 @@ pub fn run() {
             note_init,
             read_note,
             attachments::save_image,
+            screenshot::capture_note_image,
             attachments::read_image,
             attachments::read_image_from_list,
             attachments::open_image_viewer,
             attachments::read_viewer_image,
+            attachments::read_viewer_overlay,
+            attachments::save_viewer_annotation,
             attachments::unused_images,
             attachments::trash_unused_images,
             note_export::export_notes,

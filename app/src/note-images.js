@@ -82,7 +82,23 @@ export function noteImages({invoke, setStatus, canPaste, pasteImage, readImage =
       enlarge.addEventListener("click", async () => {
         enlarge.disabled = true;
         try {
-          await invoke("open_image_viewer", {relative: this.relative});
+          const original = view.state.doc;
+          const relative = await invoke("open_image_viewer", {relative: this.relative});
+          if (!relative) return;
+          if (!canPaste()) throw Error("付箋が編集中です");
+          await pasteImage(() => {
+            const document = view.state.doc;
+            const text = document.toString();
+            const at = document === original ? this.from : text.indexOf(this.markdown);
+            if (at < 0 || text.slice(at, at + this.markdown.length) !== this.markdown ||
+                (document !== original && text.indexOf(this.markdown, at + this.markdown.length) >= 0)) {
+              throw Error("元の画像リンクが変更されました");
+            }
+            view.dispatch({
+              changes: {from: at, to: at + this.markdown.length, insert: `![${this.alt}](${relative})`},
+              annotations: isolateHistory.of("full"), userEvent: "input",
+            });
+          });
         } catch (error) {
           setStatus("画像を開けません: " + error);
         } finally {

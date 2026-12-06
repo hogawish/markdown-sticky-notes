@@ -4,8 +4,24 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 button { background: #3c4046; color: inherit; border: 1px solid #62666d; border-radius: 5px; padding: 4px 12px; font: inherit; cursor: pointer; }
 button:hover:not(:disabled) { background: #51565e; }
 button:focus-visible { outline: 2px solid #f1f3f4; outline-offset: 2px; }
-main { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: auto; padding: 8px; }
-main img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; min-height: 0; }
-main img[hidden] { display: none; }
+main { position: relative; flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: auto; padding: 8px; }
+main :is(img, canvas) { display: block; max-width: 100%; max-height: 100%; object-fit: contain; min-height: 0; }
+[hidden] { display: none !important; }
 main.original { display: block; }
-main.original img { max-width: none; max-height: none; }
+main.original :is(img, canvas) { max-width: none; max-height: none; }
+canvas { cursor: crosshair; touch-action: none; }
+.tools, #drawing-tools, #annotation-types { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+#annotation-types button { padding-inline: 8px; }
+#annotation-types [aria-pressed="true"] { background: #e8eaed; color: #202124; }
+#annotation-types kbd { margin-inline-start: 2px; font: 600 0.78em system-ui, sans-serif; opacity: 0.76; }
+#pen-color { width: 30px; cursor: pointer; }
+#shape-preview { position: absolute; z-index: 1; max-width: none; max-height: none; pointer-events: none; }
+main[data-tool="select"] > canvas:first-of-type { cursor: move; }
+#annotation-size { color: inherit; background: #202124; border: 1px solid #62666d; border-radius: 4px; font: inherit; }
+#annotation-text {
+  position: absolute; z-index: 2; margin: 0; border: 0; padding: 0; resize: none;
+  box-sizing: border-box; overflow: hidden; outline: 1px solid #4c95e8;
+  background: rgb(255 255 255 / 78%); caret-color: #172132;
+}
+#annotation-size { width: 4.5em; }
+#annotation-text.move-text { cursor: move; }

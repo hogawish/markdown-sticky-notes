@@ -11,6 +11,10 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Win
 use super::{AppState, checked, path_of_window, revision_of};
 
 pub(super) const MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_OVERLAY_BYTES: usize = 1024 * 1024;
+const OVERLAY_CHUNK: &[u8; 4] = b"snOT";
+// PNG signature, IHDR length/type/data, and its CRC.
+const AFTER_IHDR: usize = 33;
 const DIRECTORY: &str = "attachments";
 static LINKS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"!\[[^\r\n\]]*\]\((attachments/[A-Za-z0-9_-]+\.png)\)").unwrap()
@@ -37,6 +41,48 @@ fn directory(parent: &Path, create: bool) -> Result<PathBuf, String> {
 
 pub(super) fn png(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+fn overlay(png_bytes: &[u8]) -> Option<(&str, &[u8])> {
+    let chunk = png_bytes.get(AFTER_IHDR..)?;
+    if chunk.get(4..8)? != OVERLAY_CHUNK { return None; }
+    let len = u32::from_be_bytes(chunk.get(..4)?.try_into().ok()?) as usize;
+    let end = 8usize.checked_add(len)?;
+    let checksum = u32::from_be_bytes(chunk.get(end..end.checked_add(4)?)?.try_into().ok()?);
+    if crc32fast::hash(chunk.get(4..end)?) != checksum || *chunk.get(8)? != 1 { return None; }
+    let payload = chunk.get(9..end)?;
+    let json_len = u32::from_be_bytes(payload.get(..4)?.try_into().ok()?) as usize;
+    if json_len > MAX_OVERLAY_BYTES { return None; }
+    let json = std::str::from_utf8(payload.get(4..4 + json_len)?).ok()?;
+    let original = payload.get(4 + json_len..)?;
+    png(original).then_some((json, original))
+}
+
+fn editable_image(rendered: &[u8], original: &[u8], layers: &str) -> Result<Vec<u8>, String> {
+    if !png(rendered) || rendered.get(12..16) != Some(b"IHDR") || rendered.len() < AFTER_IHDR {
+        return Err("PNG画像を保存できません".into());
+    }
+    if layers.len() > MAX_OVERLAY_BYTES {
+        return Err("書き込みデータは1 MiBまでです".into());
+    }
+    let payload_len = 5 + layers.len() + original.len();
+    let total = rendered.len() + 12 + payload_len;
+    if total > MAX_BYTES {
+        return Err("元画像と書き込みを合わせて16 MiBまでです".into());
+    }
+    // Readers that do not understand the private chunk can still show the rendered PNG.
+    let mut output = Vec::with_capacity(total);
+    output.extend_from_slice(&rendered[..AFTER_IHDR]);
+    output.extend_from_slice(&(payload_len as u32).to_be_bytes());
+    let crc_start = output.len();
+    output.extend_from_slice(OVERLAY_CHUNK);
+    output.push(1);
+    output.extend_from_slice(&(layers.len() as u32).to_be_bytes());
+    output.extend_from_slice(layers.as_bytes());
+    output.extend_from_slice(original);
+    output.extend_from_slice(&crc32fast::hash(&output[crc_start..]).to_be_bytes());
+    output.extend_from_slice(&rendered[AFTER_IHDR..]);
+    Ok(output)
 }
 
 pub(super) fn install_imported(folder: &Path, images: impl Iterator<Item = (String, tempfile::NamedTempFile)>) -> Result<(), String> {
@@ -149,13 +195,17 @@ pub(super) fn copy_linked(source: &Path, destination: &Path, markdown: &str) -> 
 pub(super) fn save_image(window: WebviewWindow, state: State<'_, AppState>, data: String) -> Result<String, String> {
     if data.len() > MAX_BYTES.div_ceil(3) * 4 { return Err("画像は16 MiBまでです".into()); }
     let bytes = STANDARD.decode(data).map_err(|_| "画像を読み取れませんでした")?;
-    if bytes.len() > MAX_BYTES || !png(&bytes) { return Err("16 MiB以下のPNG画像を使ってください".into()); }
+    save_png(&window, &state, &bytes)
+}
+
+pub(super) fn save_png(window: &WebviewWindow, state: &AppState, bytes: &[u8]) -> Result<String, String> {
+    if bytes.len() > MAX_BYTES || !png(bytes) { return Err("16 MiB以下のPNG画像を使ってください".into()); }
     let _writer = state.writes.lock().unwrap();
-    let path = checked(&state, &path_of_window(&state, &window)?)?;
-    let filename = format!("{}.png", revision_of(&bytes));
+    let path = checked(state, &path_of_window(state, window)?)?;
+    let filename = format!("{}.png", revision_of(bytes));
     let folder = parent(&path)?;
     ensure_gitignore(folder)?;
-    write(&directory(folder, true)?.join(&filename), &bytes)?;
+    write(&directory(folder, true)?.join(&filename), bytes)?;
     Ok(format!("{DIRECTORY}/{filename}"))
 }
 
@@ -183,15 +233,24 @@ fn image_for_note(path: &Path, relative: &str) -> Result<Vec<u8>, String> {
     read(&dir.join(name))
 }
 
+struct ImageViewer {
+    bytes: Vec<u8>,
+    source: String,
+    edited: tauri::async_runtime::Sender<String>,
+}
+
 #[derive(Default)]
-pub(super) struct ImageViewers(std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>);
+pub(super) struct ImageViewers(std::sync::Mutex<std::collections::HashMap<String, ImageViewer>>);
 
 #[tauri::command]
-pub(super) async fn open_image_viewer(window: WebviewWindow, state: State<'_, AppState>, relative: String) -> Result<(), String> {
+pub(super) async fn open_image_viewer(window: WebviewWindow, state: State<'_, AppState>, relative: String) -> Result<Option<String>, String> {
     let bytes = note_image(&window, &state, &relative)?;
     let app = window.app_handle();
     let label = format!("image-{}", super::TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    app.state::<ImageViewers>().0.lock().unwrap().insert(label.clone(), bytes);
+    let (edited, mut result) = tauri::async_runtime::channel(1);
+    app.state::<ImageViewers>().0.lock().unwrap().insert(label.clone(), ImageViewer {
+        bytes, source: window.label().into(), edited,
+    });
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("image-viewer.html".into()))
         .title("添付画像")
         .center()
@@ -211,19 +270,54 @@ pub(super) async fn open_image_viewer(window: WebviewWindow, state: State<'_, Ap
         }
     };
     let app = app.clone();
+    let key = label.clone();
     viewer.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
-            app.state::<ImageViewers>().0.lock().unwrap().remove(&label);
+            app.state::<ImageViewers>().0.lock().unwrap().remove(&key);
         }
     });
-    viewer.show().and_then(|()| viewer.set_focus()).map_err(|error| error.to_string())
+    if let Err(error) = viewer.show().and_then(|()| viewer.set_focus()) {
+        let _ = viewer.destroy();
+        return Err(error.to_string());
+    }
+    Ok(result.recv().await)
 }
 
 #[tauri::command]
-pub(super) fn read_viewer_image(window: WebviewWindow, viewers: State<'_, ImageViewers>) -> Result<tauri::ipc::Response, String> {
-    viewers.0.lock().unwrap().get(window.label()).cloned()
+pub(super) fn read_viewer_image(window: WebviewWindow, viewers: State<'_, ImageViewers>, original: Option<bool>) -> Result<tauri::ipc::Response, String> {
+    viewers.0.lock().unwrap().get(window.label()).map(|viewer| {
+        if original == Some(true) {
+            return overlay(&viewer.bytes).map(|(_, image)| image.to_vec()).unwrap_or_else(|| viewer.bytes.clone());
+        }
+        viewer.bytes.clone()
+    })
         .map(tauri::ipc::Response::new)
         .ok_or_else(|| "画像を開けませんでした".into())
+}
+
+#[tauri::command]
+pub(super) fn read_viewer_overlay(window: WebviewWindow, viewers: State<'_, ImageViewers>) -> Option<String> {
+    let viewers = viewers.0.lock().unwrap();
+    overlay(&viewers.get(window.label())?.bytes).map(|(json, _)| json.to_owned())
+}
+
+#[tauri::command]
+pub(super) async fn save_viewer_annotation(
+    window: WebviewWindow, state: State<'_, AppState>, data: String, layers: String,
+) -> Result<(), String> {
+    let app = window.app_handle();
+    let viewers = app.state::<ImageViewers>();
+    if data.len() > MAX_BYTES.div_ceil(3) * 4 { return Err("画像は16 MiBまでです".into()); }
+    let rendered = STANDARD.decode(data).map_err(|_| "画像を読み取れませんでした")?;
+    let (source, edited, image) = {
+        let viewers = viewers.0.lock().unwrap();
+        let viewer = viewers.get(window.label()).ok_or("画像ビューアーが見つかりません")?;
+        let original = overlay(&viewer.bytes).map_or(viewer.bytes.as_slice(), |(_, original)| original);
+        (viewer.source.clone(), viewer.edited.clone(), editable_image(&rendered, original, &layers)?)
+    };
+    let source = app.get_webview_window(&source).ok_or("元の付箋を開いてください")?;
+    let relative = save_png(&source, &state, &image)?;
+    edited.try_send(relative).map_err(|_| "付箋に書き込みを反映できませんでした".into())
 }
 
 #[derive(serde::Serialize)]
@@ -351,4 +445,42 @@ pub(super) fn trash_unused_images(
         moved += 1;
     }
     Ok(moved)
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    #[test]
+    fn editable_png_keeps_the_rendered_pixels_and_carries_the_original_on_copy() {
+        fn image(pixel: [u8; 3]) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.write_header().unwrap().write_image_data(&pixel).unwrap();
+            bytes
+        }
+        let original = image([200, 200, 200]);
+        let rendered = image([200, 0, 0]);
+        let layers = r##"[{"type":"text","text":"確認","color":"#c80000","start":[0,0],"size":12}]"##;
+        let editable = editable_image(&rendered, &original, layers).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let source = root.join("source");
+        let destination = root.join("destination");
+        fs::create_dir_all(source.join(DIRECTORY)).unwrap();
+        fs::create_dir(&destination).unwrap();
+        fs::write(source.join("attachments/edit.png"), &editable).unwrap();
+        copy_linked(&source.join("note.md"), &destination, "![](attachments/edit.png)").unwrap();
+        let stored = fs::read(destination.join("attachments/edit.png")).unwrap();
+        assert_eq!(overlay(&stored), Some((layers, original.as_slice())));
+
+        let mut reader = png::Decoder::new(io::Cursor::new(&stored)).read_info().unwrap();
+        let mut pixels = [0; 3];
+        reader.next_frame(&mut pixels).unwrap();
+        assert_eq!(pixels, [200, 0, 0]);
+        let mut damaged = stored;
+        damaged[AFTER_IHDR + 9] ^= 1;
+        assert_eq!(overlay(&damaged), None);
+    }
 }

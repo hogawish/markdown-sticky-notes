@@ -15,6 +15,7 @@ const markingActions = {
   archive: "アーカイブ",
   trash: "ゴミ箱へ移動",
   shortcuts: "ショートカット一覧",
+  capture: "スクショを貼る",
 };
 const defaults = {
   mode: 4,
@@ -186,8 +187,8 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     const direction = selectionAt(gesture, dx, dy);
     const current = finish();
     const action = current.layout[direction];
-    panel.close(menu);
-    if (available(action)) execute(action);
+    const menuClosed = panel.close(menu);
+    if (available(action)) execute(action, menuClosed);
   }
 
   function showPreview(current) {

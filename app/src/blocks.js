@@ -132,6 +132,40 @@ export function setSelectedBlockTypes(view, first, last, type) {
 const linesOf = (view) => view.state.doc.toString().split("\n");
 const offsetOf = (lines, idx) => { let n = 0; for (let i = 0; i < idx; i++) n += lines[i].length + 1; return n; };
 
+export function imageBlockInsertion(state, head, markdown) {
+  const { doc } = state;
+  const line = doc.lineAt(head);
+  const lines = doc.toString().split("\n");
+  let start = line;
+  let before = false;
+  for (let node = syntaxTree(state).resolveInner(line.from + indentOf(line.text), 1); node; node = node.parent) {
+    if (node.name === "FencedCode" || node.name === "CodeBlock") {
+      // Keep the image outside code, including fences that are still open.
+      start = doc.lineAt(node.from);
+      before = true;
+      break;
+    }
+  }
+  const indent = start.text.slice(0, indentOf(start.text));
+  const bullet = /^[-*+][ \t]/.test(start.text.trimStart()) ? start.text.trimStart()[0] : "-";
+  const image = indent ? `${indent}${bullet} ${markdown}` : markdown;
+  if (before) {
+    const insert = image + (indent ? "\n" : "\n\n");
+    return {from: start.from, insert, cursor: start.from + insert.length};
+  }
+  if (!line.text.trim()) {
+    const previous = line.number > 1 ? doc.line(line.number - 1) : null;
+    const next = line.number < doc.lines ? doc.line(line.number + 1) : null;
+    const insert = (!indent && previous?.text.trim() ? "\n" : "") +
+      image + (!next || (!indent && next.text.trim()) ? "\n" : "");
+    return {from: line.from, to: line.to, insert, cursor: line.from + insert.length + (next ? 1 : 0)};
+  }
+  const end = doc.line(blockRange(lines, line.number - 1)[1] + 1);
+  const next = end.number < doc.lines ? doc.line(end.number + 1) : null;
+  const insert = (indent ? "\n" : "\n\n") + image + (!next || (!indent && next.text.trim()) ? "\n" : "");
+  return {from: end.to, insert, cursor: end.to + insert.length + (end.to < doc.length ? 1 : 0)};
+}
+
 /** 行の並び `oldLines` → `newLines`(行数は同じ)の差を、変わった範囲だけの1つの変更として反映する。 */
 function applyLines(view, oldLines, newLines, cursor) {
   const n = oldLines.length;

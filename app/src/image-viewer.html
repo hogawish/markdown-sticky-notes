@@ -9,9 +9,35 @@
 <body>
   <header>
     <span id="dimensions" role="status"></span>
-    <button type="button" id="image-size" disabled>原寸</button>
+    <div class="tools">
+      <button type="button" id="image-size" disabled>原寸</button>
+      <button type="button" id="draw" disabled>描き込む</button>
+      <div id="drawing-tools" hidden>
+        <div id="annotation-types" role="group" aria-label="描き込みツール">
+          <button type="button" data-tool="select" aria-pressed="false" aria-keyshortcuts="V" title="選択した描き込みを Ctrl+T で変形">選択 <kbd>V</kbd></button>
+          <button type="button" data-tool="pen" aria-pressed="true" aria-keyshortcuts="B">ペン <kbd>B</kbd></button>
+          <button type="button" data-tool="rectangle" aria-pressed="false" title="Shift+U で図形を切り替え">四角 <kbd>U</kbd></button>
+          <button type="button" data-tool="ellipse" aria-pressed="false" title="Shift+U で図形を切り替え">楕円 <kbd>U</kbd></button>
+          <button type="button" data-tool="arrow" aria-pressed="false" title="Shift+U で図形を切り替え">矢印 <kbd>U</kbd></button>
+          <button type="button" data-tool="text" aria-pressed="false" aria-keyshortcuts="T">文字 <kbd>T</kbd></button>
+        </div>
+        <input type="color" id="pen-color" value="#d72b35" aria-label="描き込みの色">
+        <form id="text-annotation" class="tools" hidden>
+          <label title="Ctrl+&lt;／Ctrl+&gt; で変更">文字サイズ <input id="annotation-size" type="number" min="8" max="512" required> px</label>
+          <button type="submit">確定</button>
+        </form>
+        <button type="button" id="undo" disabled>元に戻す</button>
+        <button type="button" id="discard">キャンセル</button>
+        <button type="button" id="save" disabled>保存</button>
+      </div>
+    </div>
   </header>
-  <main><img alt="添付画像" hidden></main>
+  <main>
+    <img alt="添付画像" hidden>
+    <canvas hidden aria-label="画像に描き込む"></canvas>
+    <canvas id="shape-preview" aria-hidden="true" hidden></canvas>
+    <textarea id="annotation-text" aria-label="画像に入れる文字" maxlength="500" rows="1" wrap="off" hidden></textarea>
+  </main>
   <script type="module" src="./image-viewer.js"></script>
 </body>
 </html>
