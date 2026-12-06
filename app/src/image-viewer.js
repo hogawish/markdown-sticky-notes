@@ -216,10 +216,13 @@ function hitAnnotation(item, x, y, tolerance) {
 }
 
 function movedAnnotation(item, dx, dy) {
+  const {x, y, width, height} = boundsOf(item);
+  // A drag can extend outside the canvas, but leave the annotation reachable.
+  dx = Math.max(-x - width / 2, Math.min(canvas.width - 1 - x - width / 2, dx));
+  dy = Math.max(-y - height / 2, Math.min(canvas.height - 1 - y - height / 2, dy));
   const move = ([x, y]) => [x + dx, y + dy];
   if (item.type === "pen") return {...item, points: item.points.map(move)};
   if (item.type === "text") {
-    const {x, y} = textLayout(item);
     return {...item, start: move([x, y])};
   }
   return {...item, start: move(item.start), end: move(item.end)};

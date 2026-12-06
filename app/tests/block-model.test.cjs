@@ -16,6 +16,7 @@ test('screenshots go beside the cursor block and outside its descendants or code
   assert.equal(insert('- parent\n  - child\n    - grandchild\n  - next', 'child'), `- parent\n  - child\n    - grandchild\n  - ${image}\n  - next`);
   assert.equal(insert('- parent\n  \n  - next', '  '), `- parent\n  - ${image}\n  - next`);
   assert.equal(insert('~~~js\nconst a = 1', 'const'), `${image}\n\n~~~js\nconst a = 1`);
+  assert.equal(insert('    const a = 1', 'const'), `${image}\n\n    const a = 1`);
 });
 
 test('the handle converts all selected lines in one undo without changing fenced code or the next line', async () => {

@@ -2463,6 +2463,7 @@ pub fn run() {
             let app = window.app_handle();
             let st = app.state::<AppState>();
             if matches!(event, WindowEvent::Destroyed) {
+                attachments::forget_viewer_source(app, &label);
                 note_shelf::remove(app, &label);
                 note_size::remove(app, &label);
                 if let Some(panel) = app.get_webview_window(&note_panel::label(&label)) { let _ = panel.destroy(); }
@@ -2661,6 +2662,7 @@ pub fn run() {
             attachments::read_viewer_image,
             attachments::read_viewer_overlay,
             attachments::save_viewer_annotation,
+            attachments::finish_viewer_annotation,
             attachments::unused_images,
             attachments::trash_unused_images,
             note_export::export_notes,

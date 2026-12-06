@@ -236,20 +236,37 @@ fn image_for_note(path: &Path, relative: &str) -> Result<Vec<u8>, String> {
 struct ImageViewer {
     bytes: Vec<u8>,
     source: String,
-    edited: tauri::async_runtime::Sender<String>,
+    on_save: tauri::ipc::Channel<ViewerSave>,
+    pending: Option<tauri::async_runtime::Sender<Result<(), String>>>,
+    _closed: tauri::async_runtime::Sender<()>,
+}
+
+#[derive(Clone, serde::Serialize)]
+pub(super) struct ViewerSave {
+    viewer: String,
+    relative: String,
 }
 
 #[derive(Default)]
 pub(super) struct ImageViewers(std::sync::Mutex<std::collections::HashMap<String, ImageViewer>>);
 
+pub(super) fn forget_viewer_source(app: &tauri::AppHandle, source: &str) {
+    let state = app.state::<ImageViewers>();
+    let mut viewers = state.0.lock().unwrap();
+    for viewer in viewers.values_mut().filter(|viewer| viewer.source == source) {
+        viewer.source.clear();
+        viewer.pending.take();
+    }
+}
+
 #[tauri::command]
-pub(super) async fn open_image_viewer(window: WebviewWindow, state: State<'_, AppState>, relative: String) -> Result<Option<String>, String> {
+pub(super) async fn open_image_viewer(window: WebviewWindow, state: State<'_, AppState>, relative: String, on_save: tauri::ipc::Channel<ViewerSave>) -> Result<(), String> {
     let bytes = note_image(&window, &state, &relative)?;
     let app = window.app_handle();
     let label = format!("image-{}", super::TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    let (edited, mut result) = tauri::async_runtime::channel(1);
+    let (closed, mut result) = tauri::async_runtime::channel(1);
     app.state::<ImageViewers>().0.lock().unwrap().insert(label.clone(), ImageViewer {
-        bytes, source: window.label().into(), edited,
+        bytes, source: window.label().into(), on_save, pending: None, _closed: closed,
     });
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("image-viewer.html".into()))
         .title("添付画像")
@@ -280,7 +297,8 @@ pub(super) async fn open_image_viewer(window: WebviewWindow, state: State<'_, Ap
         let _ = viewer.destroy();
         return Err(error.to_string());
     }
-    Ok(result.recv().await)
+    result.recv().await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -309,15 +327,38 @@ pub(super) async fn save_viewer_annotation(
     let viewers = app.state::<ImageViewers>();
     if data.len() > MAX_BYTES.div_ceil(3) * 4 { return Err("画像は16 MiBまでです".into()); }
     let rendered = STANDARD.decode(data).map_err(|_| "画像を読み取れませんでした")?;
-    let (source, edited, image) = {
+    let (source, image) = {
         let viewers = viewers.0.lock().unwrap();
         let viewer = viewers.get(window.label()).ok_or("画像ビューアーが見つかりません")?;
         let original = overlay(&viewer.bytes).map_or(viewer.bytes.as_slice(), |(_, original)| original);
-        (viewer.source.clone(), viewer.edited.clone(), editable_image(&rendered, original, &layers)?)
+        (viewer.source.clone(), editable_image(&rendered, original, &layers)?)
     };
-    let source = app.get_webview_window(&source).ok_or("元の付箋を開いてください")?;
+    let source = (!source.is_empty()).then(|| app.get_webview_window(&source)).flatten()
+        .ok_or("元の付箋が閉じられました")?;
     let relative = save_png(&source, &state, &image)?;
-    edited.try_send(relative).map_err(|_| "付箋に書き込みを反映できませんでした".into())
+    let (reply, mut result) = tauri::async_runtime::channel(1);
+    {
+        let mut viewers = viewers.0.lock().unwrap();
+        let viewer = viewers.get_mut(window.label()).ok_or("画像ビューアーが閉じられました")?;
+        if viewer.source.is_empty() { return Err("元の付箋が閉じられました".into()); }
+        if viewer.pending.is_some() { return Err("保存中です".into()); }
+        viewer.pending = Some(reply);
+        if let Err(error) = viewer.on_save.send(ViewerSave { viewer: window.label().into(), relative }) {
+            viewer.pending.take();
+            return Err(error.to_string());
+        }
+    }
+    result.recv().await.unwrap_or_else(|| Err("付箋への保存を確認できませんでした".into()))
+}
+
+#[tauri::command]
+pub(super) fn finish_viewer_annotation(
+    window: WebviewWindow, viewers: State<'_, ImageViewers>, viewer: String, error: Option<String>,
+) -> Result<(), String> {
+    let reply = viewers.0.lock().unwrap().get_mut(&viewer)
+        .filter(|viewer| viewer.source == window.label())
+        .and_then(|viewer| viewer.pending.take()).ok_or("保存中の画像が見つかりません")?;
+    reply.try_send(error.map_or(Ok(()), Err)).map_err(|error| error.to_string())
 }
 
 #[derive(serde::Serialize)]

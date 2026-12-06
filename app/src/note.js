@@ -445,12 +445,13 @@ window.__TAURI__.window.getCurrentWindow().listen("sticky-links-cleared", () => 
 
 $("editor").inert = true;
 async function pasteNoteImage(insert) {
-  if (!note || closing) return;
+  if (!note || closing) return false;
   closing = true;
   try {
-    if (await insert() !== false) await save();
+    return await insert() !== false && await save();
   } catch (error) {
     setStatus("画像を貼り付けられません: " + error);
+    return false;
   } finally {
     closing = false;
   }

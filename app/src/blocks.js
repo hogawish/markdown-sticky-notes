@@ -138,15 +138,20 @@ export function imageBlockInsertion(state, head, markdown) {
   const lines = doc.toString().split("\n");
   let start = line;
   let before = false;
+  let topLevelCode = false;
   for (let node = syntaxTree(state).resolveInner(line.from + indentOf(line.text), 1); node; node = node.parent) {
     if (node.name === "FencedCode" || node.name === "CodeBlock") {
       // Keep the image outside code, including fences that are still open.
       start = doc.lineAt(node.from);
       before = true;
+      let container = node.parent;
+      while (container && container.name !== "ListItem") container = container.parent;
+      if (node.name === "CodeBlock" && container) start = doc.lineAt(container.from);
+      topLevelCode = !container;
       break;
     }
   }
-  const indent = start.text.slice(0, indentOf(start.text));
+  const indent = topLevelCode ? "" : start.text.slice(0, indentOf(start.text));
   const bullet = /^[-*+][ \t]/.test(start.text.trimStart()) ? start.text.trimStart()[0] : "-";
   const image = indent ? `${indent}${bullet} ${markdown}` : markdown;
   if (before) {
