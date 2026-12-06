@@ -116,6 +116,7 @@ export const linkUI = ViewPlugin.fromClass(
 
     /** 右クリック: 文字を選んでいるか、リンクの上なら、専用のメニューを出す(それ以外は、標準のメニューのまま)。 */
     contextMenu(e) {
+      if (e.shiftKey) return;
       const view = this.view;
       if ((this.menu && this.menu.contains(e.target)) || (this.pop && this.pop.contains(e.target))) return;
       const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });

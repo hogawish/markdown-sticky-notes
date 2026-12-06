@@ -28,13 +28,20 @@ pub(super) fn hides_note(hwnd: usize) -> bool {
     SOURCE.load(Ordering::Acquire) == hwnd
 }
 
-struct Source(usize);
+struct Source {
+    hwnd: usize,
+    focus_after: Option<usize>,
+}
 impl Drop for Source {
     fn drop(&mut self) {
         SOURCE.store(0, Ordering::Release);
-        if !follow::parked(self.0) {
-            unsafe {
-                ShowWindow(self.0 as HWND, SW_SHOWNOACTIVATE);
+        unsafe {
+            let hwnd = self.hwnd as HWND;
+            if IsWindow(hwnd) != 0 && !follow::parked(self.hwnd) {
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                if self.focus_after == Some(GetForegroundWindow() as usize) {
+                    SetForegroundWindow(hwnd);
+                }
             }
         }
         follow::wake();
@@ -47,6 +54,7 @@ struct Picker {
     start: Cell<Option<POINT>>,
     rect: Cell<Option<RECT>>,
     result: Cell<Option<RECT>>,
+    return_focus: Cell<bool>,
     started: std::time::Instant,
 }
 
@@ -103,6 +111,7 @@ unsafe extern "system" fn window_proc(
                             if rect.right - rect.left >= 2 && rect.bottom - rect.top >= 2 {
                                 picker.result.set(Some(rect));
                             }
+                            picker.return_focus.set(true);
                             DestroyWindow(hwnd);
                         } else {
                             let dirty = [picker.rect.replace(Some(rect)), Some(rect)];
@@ -127,9 +136,14 @@ unsafe extern "system" fn window_proc(
             }
             WM_ERASEBKGND => return 1,
             WM_KEYDOWN if wparam == VK_ESCAPE as usize => {
+                picker.return_focus.set(true);
                 DestroyWindow(hwnd);
             }
-            WM_CLOSE | WM_RBUTTONDOWN | WM_DISPLAYCHANGE => {
+            WM_RBUTTONDOWN => {
+                picker.return_focus.set(true);
+                DestroyWindow(hwnd);
+            }
+            WM_CLOSE | WM_DISPLAYCHANGE => {
                 DestroyWindow(hwnd);
             }
             WM_CANCELMODE | WM_CAPTURECHANGED => {
@@ -150,7 +164,7 @@ unsafe extern "system" fn window_proc(
     }
 }
 
-fn pick_region(source: HWND) -> Result<Option<RECT>, String> {
+fn pick_region(source: HWND) -> Result<(Option<RECT>, bool), String> {
     unsafe {
         let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
         let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -181,6 +195,7 @@ fn pick_region(source: HWND) -> Result<Option<RECT>, String> {
             start: Cell::new(None),
             rect: Cell::new(None),
             result: Cell::new(None),
+            return_focus: Cell::new(false),
             started: std::time::Instant::now(),
         };
         let hwnd = CreateWindowExW(
@@ -223,7 +238,7 @@ fn pick_region(source: HWND) -> Result<Option<RECT>, String> {
             DestroyWindow(hwnd);
         }
         ReleaseCapture();
-        Ok(picker.result.get())
+        Ok((picker.result.get(), picker.return_focus.get()))
     }
 }
 
@@ -313,11 +328,17 @@ pub(super) async fn capture_note_image(window: WebviewWindow) -> Result<Option<S
         SOURCE
             .compare_exchange(0, hwnd, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| "すでにスクショの範囲を選択しています")?;
-        let source = Source(hwnd);
+        let mut source = Source { hwnd, focus_after: None };
         let dpi =
             unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        let result =
-            pick_region(hwnd as HWND).and_then(|rect| rect.map(capture_region).transpose());
+        let result = pick_region(hwnd as HWND).and_then(|(rect, return_focus)| {
+            // A deliberate finish can restore the source. A focus-loss
+            // cancellation or a subsequent app switch must leave focus alone.
+            if return_focus {
+                source.focus_after = Some(unsafe { GetForegroundWindow() } as usize);
+            }
+            rect.map(capture_region).transpose()
+        });
         if !dpi.is_null() {
             unsafe {
                 SetThreadDpiAwarenessContext(dpi);

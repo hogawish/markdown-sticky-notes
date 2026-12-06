@@ -23,7 +23,7 @@ const below = element => {
   const rect = element.getBoundingClientRect();
   return {x: rect.left, y: rect.bottom};
 };
-const closeMenu = id => panel.close($(id));
+const closeMenu = (id, options) => panel.close($(id), options);
 window.__TAURI__.window.getCurrentWindow().listen("sticky-dismiss-note-panel", () => {
   void panel.dismiss().catch(error => setStatus(String(error)));
 });
@@ -501,7 +501,7 @@ function captureNoteImage(menuClosed, anchor = ed.view.state) {
     return true;
   });
 }
-$("capture-note-image").addEventListener("click", () => captureNoteImage(closeMenu("display-menu")));
+$("capture-note-image").addEventListener("click", () => captureNoteImage(closeMenu("display-menu", {focusNote: true})));
 let lastFolds = "[]";
 const foldKey = () => "sticky.fold." + note.path;
 function loadFolds() {
@@ -871,7 +871,7 @@ document.addEventListener("pointerdown", event => {
 }, {capture: true});
 $("capture-note-image-context").addEventListener("click", () => {
   const state = contextState;
-  captureNoteImage(panel.close(arrangeMenu), state);
+  captureNoteImage(panel.close(arrangeMenu, {focusNote: true}), state);
 });
 document.addEventListener("contextmenu", event => {
   const target = event.target;
@@ -879,6 +879,7 @@ document.addEventListener("contextmenu", event => {
   rightClickState = undefined;
   if (!note || event.defaultPrevented ||
       target.closest("#attach, input, textarea, select, dialog, [popover]")) return;
+  if (event.shiftKey && target.closest(".cm-content")) return;
   // An undersized window can leave only a sliver of a button visible.
   // Keep the editor's context menu at the minimum size despite DPI rounding.
   const needsRecovery = innerWidth < 158 || innerHeight < 98;

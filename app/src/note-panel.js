@@ -22,7 +22,7 @@ export function createNotePanel(invoke, onError) {
     return invoke("note_panel_has_focus");
   }
 
-  function close(element, { hide = true } = {}) {
+  function close(element, { hide = true, focusNote } = {}) {
     if (!isOpen(element)) return;
     const current = active;
     active = null;
@@ -47,7 +47,7 @@ export function createNotePanel(invoke, onError) {
       return closing;
     }
     restore();
-    if (hide) return native("hide_note_panel").catch(onError);
+    if (hide) return native("hide_note_panel", {focusNote}).catch(onError);
   }
 
   async function dismiss({ hide = true } = {}) {

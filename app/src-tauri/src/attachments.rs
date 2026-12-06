@@ -237,14 +237,20 @@ struct ImageViewer {
     bytes: Vec<u8>,
     source: String,
     on_save: tauri::ipc::Channel<ViewerSave>,
-    pending: Option<tauri::async_runtime::Sender<Result<(), String>>>,
+    pending: Option<PendingViewerSave>,
     _closed: tauri::async_runtime::Sender<()>,
 }
 
 #[derive(Clone, serde::Serialize)]
 pub(super) struct ViewerSave {
     viewer: String,
+    attempt: u64,
     relative: String,
+}
+
+struct PendingViewerSave {
+    attempt: u64,
+    reply: tauri::async_runtime::Sender<Result<(), String>>,
 }
 
 #[derive(Default)]
@@ -297,7 +303,7 @@ pub(super) async fn open_image_viewer(window: WebviewWindow, state: State<'_, Ap
         let _ = viewer.destroy();
         return Err(error.to_string());
     }
-    result.recv().await;
+    let _ = result.recv().await;
     Ok(())
 }
 
@@ -336,29 +342,43 @@ pub(super) async fn save_viewer_annotation(
     let source = (!source.is_empty()).then(|| app.get_webview_window(&source)).flatten()
         .ok_or("元の付箋が閉じられました")?;
     let relative = save_png(&source, &state, &image)?;
+    let attempt = super::TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (reply, mut result) = tauri::async_runtime::channel(1);
     {
         let mut viewers = viewers.0.lock().unwrap();
         let viewer = viewers.get_mut(window.label()).ok_or("画像ビューアーが閉じられました")?;
         if viewer.source.is_empty() { return Err("元の付箋が閉じられました".into()); }
         if viewer.pending.is_some() { return Err("保存中です".into()); }
-        viewer.pending = Some(reply);
-        if let Err(error) = viewer.on_save.send(ViewerSave { viewer: window.label().into(), relative }) {
+        viewer.pending = Some(PendingViewerSave { attempt, reply });
+        if let Err(error) = viewer.on_save.send(ViewerSave { viewer: window.label().into(), attempt, relative }) {
             viewer.pending.take();
             return Err(error.to_string());
         }
     }
-    result.recv().await.unwrap_or_else(|| Err("付箋への保存を確認できませんでした".into()))
+    match tokio::time::timeout(std::time::Duration::from_secs(15), result.recv()).await {
+        Ok(Some(saved)) => saved,
+        Ok(None) => Err("付箋への保存を確認できませんでした".into()),
+        Err(_) => {
+            let mut viewers = viewers.0.lock().unwrap();
+            if let Some(viewer) = viewers.get_mut(window.label()).filter(|viewer| {
+                viewer.pending.as_ref().is_some_and(|pending| pending.attempt == attempt)
+            }) {
+                viewer.pending.take();
+            }
+            Err("付箋から保存結果が返りませんでした。もう一度保存してください".into())
+        }
+    }
 }
 
 #[tauri::command]
 pub(super) fn finish_viewer_annotation(
-    window: WebviewWindow, viewers: State<'_, ImageViewers>, viewer: String, error: Option<String>,
+    window: WebviewWindow, viewers: State<'_, ImageViewers>, viewer: String, attempt: u64, error: Option<String>,
 ) -> Result<(), String> {
     let reply = viewers.0.lock().unwrap().get_mut(&viewer)
-        .filter(|viewer| viewer.source == window.label())
+        .filter(|viewer| viewer.source == window.label() &&
+            viewer.pending.as_ref().is_some_and(|pending| pending.attempt == attempt))
         .and_then(|viewer| viewer.pending.take()).ok_or("保存中の画像が見つかりません")?;
-    reply.try_send(error.map_or(Ok(()), Err)).map_err(|error| error.to_string())
+    reply.reply.try_send(error.map_or(Ok(()), Err)).map_err(|error| error.to_string())
 }
 
 #[derive(serde::Serialize)]

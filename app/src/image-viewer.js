@@ -81,8 +81,8 @@ function setEditing(editing, layers = []) {
 }
 
 function updateActions() {
-  undo.disabled = saving || !!active || !history.length;
-  save.disabled = saving || !!active || !history.length;
+  undo.disabled = saving || !!active || !!textAnchor || !history.length;
+  save.disabled = saving || !!active || (!history.length && !(textAnchor && textInput.value.trim()));
   discard.disabled = saving;
 }
 
@@ -458,6 +458,7 @@ function editText(item, index) {
   positionText();
   textInput.focus({preventScroll: true});
   textInput.setSelectionRange(textInput.value.length, textInput.value.length);
+  updateActions();
 }
 
 function defaultTextSize() {
@@ -508,7 +509,10 @@ textForm.addEventListener("submit", event => {
   event.preventDefault();
   finishText(true);
 });
-textInput.addEventListener("input", positionText);
+textInput.addEventListener("input", () => {
+  positionText();
+  updateActions();
+});
 textSize.addEventListener("input", positionText);
 
 textInput.addEventListener("pointerdown", event => {
@@ -688,7 +692,7 @@ for (const event of ["pointercancel", "lostpointercapture"]) {
 }
 
 function undoAnnotation() {
-  if (saving || active || !history.length) return;
+  if (saving || active || textAnchor || !history.length) return;
   const action = history.pop();
   undone.push(action);
   if (action.before) annotations[action.index] = action.before;
@@ -701,7 +705,7 @@ function undoAnnotation() {
 }
 
 function redoAnnotation() {
-  if (saving || active || !undone.length) return;
+  if (saving || active || textAnchor || !undone.length) return;
   const action = undone.pop();
   history.push(action);
   annotations[action.index] = action.after;
@@ -714,6 +718,7 @@ save.addEventListener("click", async () => {
   saving = true;
   updateActions();
   try {
+    repaint();
     const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
     if (!blob || blob.size > 16 * 1024 * 1024) throw Error("画像は16 MiBまでです");
     const data = await new Promise((resolve, reject) => {

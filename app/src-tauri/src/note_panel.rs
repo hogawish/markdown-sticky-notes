@@ -209,7 +209,7 @@ pub(super) async fn show_note_panel(
 }
 
 #[tauri::command]
-pub(super) async fn hide_note_panel(window: WebviewWindow, marking_serial: Option<u32>) -> Result<(), String> {
+pub(super) async fn hide_note_panel(window: WebviewWindow, marking_serial: Option<u32>, focus_note: Option<bool>) -> Result<(), String> {
     if !window.label().starts_with("note-") && !note_shelf::is_shelf(window.label()) {
         return Err("付箋から操作してください".into());
     }
@@ -232,6 +232,18 @@ pub(super) async fn hide_note_panel(window: WebviewWindow, marking_serial: Optio
                 if hidden == 0 { return Err(std::io::Error::last_os_error().to_string()); }
                 Ok(())
             }).await;
+        }
+        if focus_note == Some(true) {
+            let source = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
+            on_panel_thread(&panel, move || {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+                unsafe {
+                    if GetForegroundWindow() == hwnd as _ {
+                        SetForegroundWindow(source as _);
+                    }
+                }
+                Ok(())
+            }).await?;
         }
         panel.hide().map_err(|e| e.to_string())?;
         // Passive panels are shown outside Tauri's visibility cache as well.

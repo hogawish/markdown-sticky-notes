@@ -3,6 +3,7 @@
 ## 0.19.0
 
 - Capture a screen region directly from a note's menu or an assigned mouse-menu action. The image is inserted after the active block and its children.
+- Right-click the note body to open the note menu. Shift+right-click in the editor to open the standard editing menu.
 - Annotate attachments with a pen, rectangles, ellipses, arrows, and inline text. Reposition and recolor the annotations, or use Ctrl+T to resize them with corner and edge handles.
 - Save annotations as a viewable PNG that also carries the original image and editable layers. Reopen the image to continue editing. Anyone with the PNG or an exported note ZIP can recover the original pixels.
 

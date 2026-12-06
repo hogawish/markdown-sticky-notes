@@ -1,5 +1,6 @@
 import {EditorView, WidgetType} from "@codemirror/view";
 import {Annotation} from "@codemirror/state";
+import {ensureSyntaxTree} from "@codemirror/language";
 import {isolateHistory} from "@codemirror/commands";
 import {imagePreview} from "./live-preview.js";
 
@@ -16,11 +17,20 @@ export function noteImages({invoke, setStatus, canPaste, pasteImage, readImage =
   const openLinks = new Set();
   const viewerUpdate = Annotation.define();
 
-  async function saveViewerLink(view, link, alt, viewer, relative) {
+  function linkedImage(state, {from, to, markdown, removed}) {
+    if (removed || state.sliceDoc(from, to) !== markdown) return false;
+    const tree = ensureSyntaxTree(state, to, 100);
+    for (let node = tree?.resolveInner(from, 1); node; node = node.parent) {
+      if (node.name === "Image" && node.from === from && node.to === to) return true;
+    }
+    return false;
+  }
+
+  async function saveViewerLink(view, link, alt, {viewer, attempt, relative}) {
     let error = null;
     try {
       if (!canPaste()) throw Error("付箋が別の操作中です。もう一度保存してください");
-      if (link.removed || view.state.sliceDoc(link.from, link.to) !== link.markdown) {
+      if (!linkedImage(view.state, link)) {
         throw Error("元の画像リンクが変更されました");
       }
       const result = await pasteImage(() => {
@@ -36,11 +46,11 @@ export function noteImages({invoke, setStatus, canPaste, pasteImage, readImage =
         link.markdown = insert;
       });
       if (!result) throw Error("付箋への保存を確認できません。付箋のメッセージを確認してください");
-      if (link.removed) throw Error("保存中に画像リンクが変更されました");
+      if (!linkedImage(view.state, link)) throw Error("保存中に画像リンクが変更されました");
     } catch (cause) {
       error = cause.message ?? String(cause);
     }
-    await invoke("finish_viewer_annotation", {viewer, error});
+    await invoke("finish_viewer_annotation", {viewer, attempt, error});
   }
 
   class Thumbnail extends WidgetType {
@@ -117,8 +127,8 @@ export function noteImages({invoke, setStatus, canPaste, pasteImage, readImage =
         openLinks.add(link);
         try {
           const channel = new window.__TAURI__.core.Channel();
-          channel.onmessage = ({viewer, relative}) => {
-            void saveViewerLink(view, link, this.alt, viewer, relative).catch(error => setStatus(String(error)));
+          channel.onmessage = request => {
+            void saveViewerLink(view, link, this.alt, request).catch(error => setStatus(String(error)));
           };
           await invoke("open_image_viewer", {relative: this.relative, onSave: channel});
         } catch (error) {
