@@ -549,6 +549,7 @@ fn open_window_with(
     let panel_source = label.clone();
     let w = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("note.html".into()))
         .on_new_window(move |url, features| note_panel::build(&panel_app, &panel_source, url, features))
+        .enable_clipboard_access()
         .title("付箋")
         .inner_size(note_size::STANDARD_WIDTH, note_size::STANDARD_HEIGHT)
         .min_inner_size(note_size::MIN_WIDTH, note_size::MIN_HEIGHT)

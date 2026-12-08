@@ -16,6 +16,9 @@ const markingActions = {
   trash: "ゴミ箱へ移動",
   shortcuts: "ショートカット一覧",
   capture: "スクショを貼る",
+  cut: "切り取り",
+  copy: "コピー",
+  paste: "貼り付け",
 };
 const defaults = {
   mode: 4,
@@ -124,7 +127,7 @@ export function bindMarkingSettings(section, storage, shelf = false) {
   return refresh;
 }
 
-export function bindMarkingMenu({ document, window, menu, panel, storage, canOpen, available, execute, trackPointer, listenMotion, listenCancel, shelf = false }) {
+export function bindMarkingMenu({ document, window, menu, panel, storage, canOpen, available, execute, rememberTarget, trackPointer, listenMotion, listenCancel, shelf = false }) {
   const buttons = [...menu.querySelectorAll("button[data-direction]")];
   let gesture;
   let consumedButton;
@@ -141,7 +144,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
       const action = current.layout[direction];
       button.hidden = action === "none" || (current.layout.mode === 4 && !fourDirections.includes(direction));
       button.textContent = (shelf ? shelfActions : markingActions)[action];
-      button.disabled = !available(action);
+      button.disabled = !available(action, current.target);
     }
   }
 
@@ -173,7 +176,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     current.position = [dx, dy];
     const direction = selectionAt(current, dx, dy);
     current.direction = direction;
-    highlight(available(current.layout[direction]) ? direction : null);
+    highlight(available(current.layout[direction], current.target) ? direction : null);
   }
 
   function selectionAt(current, dx, dy) {
@@ -188,7 +191,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
     const current = finish();
     const action = current.layout[direction];
     const menuClosed = panel.close(menu);
-    if (available(action)) execute(action, menuClosed);
+    if (available(action, current.target)) execute(action, menuClosed, current.target);
   }
 
   function showPreview(current) {
@@ -283,6 +286,7 @@ export function bindMarkingMenu({ document, window, menu, panel, storage, canOpe
       serial: ++serial,
       anchor: {x: event.clientX, y: event.clientY},
       layout,
+      target: rememberTarget?.(),
     };
     gesture = current;
     render(current);

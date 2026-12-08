@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.20.0
+
+- Assign Cut, Copy, and Paste to directions in the note's mouse menu. Cut and Copy use the selected text. Paste uses the previous selection or caret and supports text, links, and screenshots.
+
 ## 0.19.0
 
 - Capture a screen region directly from a note's menu or an assigned mouse-menu action. The image is inserted after the active block and its children.
