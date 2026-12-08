@@ -2,6 +2,7 @@ import { createNotePanel } from "./note-panel.js";
 import { bindTagEditor } from "./tag-editor.js";
 import { bindModifierDrag, hasFrontModifiers } from "./modifier-drag.js";
 import { bindMarkingMenu } from "./marking-menu.js";
+import { canUseClipboard, isClipboardAction, useClipboard } from "./note-clipboard.js";
 import { bindPlacementShortcuts } from "./placement-shortcuts.js";
 import { bindNoteParent } from "./note-parent.js";
 import { choices } from "./list-model.js";
@@ -845,10 +846,14 @@ bindMarkingMenu({
   document, window, menu: $("marking-menu"), panel, storage: localStorage,
   canOpen: event => !!note && !closing && !attachmentAction &&
     !event.target.closest("input, textarea, select, dialog, [popover]"),
-  available: action => action === "capture" || action === "minimizeBranch" || (action === "archive" && !archived) || (Object.hasOwn(markingButtons, action) &&
-    !$(markingButtons[action]).disabled && (action !== "tab" || !!currentTabLink) &&
-    (action !== "minimizeSelection" || hasDragSelection())),
-  execute: (action, menuClosed) => {
+  rememberTarget: () => ed.view.state,
+  available: (action, target) => isClipboardAction(action)
+    ? !closing && !ed.view.composing && canUseClipboard(action, target)
+    : action === "capture" || action === "minimizeBranch" || (action === "archive" && !archived) || (Object.hasOwn(markingButtons, action) &&
+      !$(markingButtons[action]).disabled && (action !== "tab" || !!currentTabLink) &&
+      (action !== "minimizeSelection" || hasDragSelection())),
+  execute: (action, menuClosed, target) => {
+    if (isClipboardAction(action)) return void useClipboard(action, ed.view, target, menuClosed, setStatus);
     if (action === "capture") return captureNoteImage(menuClosed);
     if (action === "archive") return archiveSafely(true);
     if (action === "minimizeBranch") return manageBranch(action);
