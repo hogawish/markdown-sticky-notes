@@ -14,7 +14,7 @@ async function connect(target) {
   return {call,evaluate,close:()=>socket.close()};
 }
 async function targets() {return (await fetch('http://127.0.0.1:18291/json/list')).json();}
-async function until(predicate,label) {const start=Date.now();while(Date.now()-start<10000){const result=await predicate();if(result)return result;await delay(100);}throw Error('Timed out: '+label);}
+async function until(predicate,label,timeout=10000) {const start=Date.now();while(Date.now()-start<timeout){const result=await predicate();if(result)return result;await delay(100);}throw Error('Timed out: '+label);}
 const {spawn}=require('node:child_process');
 
 
@@ -43,9 +43,22 @@ let app, page, otherNote, notePanel, fixture, lines;
   fs.writeFileSync(path.join(notes, 'unselected.md'), `---\ntags: ${JSON.stringify(["solo", "マニュアル・手順書", ...extraTags])}\n---\n# Unselected note\n`);
   const archivedFile = path.join(notes, 'archived.md');
   fs.writeFileSync(archivedFile, '---\narchived: true\ntags: [old, new]\n---\n# Archived note\n');
-  fs.writeFileSync(path.join(config, 'config.json'), JSON.stringify({
-    folders: [{path: notes, label: 'Release fixture'}],
+  const restoredFolder = path.join(root, 'restore-notes');
+  const offlineFolder = path.join(root, 'offline-notes');
+  fs.mkdirSync(offlineFolder);
+  fs.writeFileSync(path.join(offlineFolder, 'restore.md'), '# Restore fixture\n');
+  fs.writeFileSync(path.join(offlineFolder, 'closed.md'), '# Closed fixture\n');
+  const restoreKey = path.toNamespacedPath(path.join(restoredFolder, 'restore.md'));
+  const savedPosition = {x: 80, y: 100};
+  const configFile = path.join(config, 'config.json');
+  fs.writeFileSync(configFile, JSON.stringify({
+    folders: [{path: notes, label: 'Release fixture'}, {path: restoredFolder, label: 'Offline fixture'}],
+    notes: {
+      [restoreKey]: {open: true, ...savedPosition},
+      [path.toNamespacedPath(path.join(restoredFolder, 'closed.md'))]: {open: false},
+    },
   }));
+  const restoredState = () => JSON.parse(fs.readFileSync(configFile, 'utf8')).notes[restoreKey];
   app = spawn(path.resolve(exe), [], {windowsHide: true, env: {
     ...process.env, STICKY_CONFIG_DIR: config, STICKY_NO_SINGLE: '1',
     WEBVIEW2_USER_DATA_FOLDER: path.join(root, 'webview'),
@@ -63,6 +76,9 @@ let app, page, otherNote, notePanel, fixture, lines;
   }, name);
   const list = await connect(await targetFor('index.html'));
   try {
+    await until(() => JSON.parse(fs.readFileSync(configFile, 'utf8')).folders[0].id, 'startup settings flushed');
+    assert.equal(restoredState().open, true, 'startup retains the missing note');
+    assert(!(await targets()).some(tab => tab.url.endsWith('/note.html')), 'offline note has no window yet');
     await until(() => list.evaluate('document.querySelectorAll("#notes li").length === 3'), 'notes listed');
     assert(await list.evaluate('document.querySelector("#bulk-open").disabled'), 'bulk open needs a selection');
     await list.evaluate(`for (const row of document.querySelectorAll('#notes li')) {
@@ -247,6 +263,28 @@ let app, page, otherNote, notePanel, fixture, lines;
   }
   assert.equal(fs.readFileSync(file, 'utf8'), '---\ntags: ["keep","shared"]\n---\n# Release fixture\n');
   console.log('Built app: open selected notes from list, Shift-click selection, Escape, Ctrl+wheel, reload, Ctrl+0');
+
+  const existingNotes = new Set((await targets()).filter(tab => tab.url.endsWith('/note.html')).map(tab => tab.id));
+  fs.renameSync(offlineFolder, restoredFolder);
+  const restoredPage = await connect(await until(async () => (await targets()).find(tab =>
+    tab.url.endsWith('/note.html') && !existingNotes.has(tab.id)), 'note restores when folder returns', 35000));
+  try {
+    await until(() => restoredPage.evaluate('window.__stickyEditor?.getText().includes("Restore fixture")'), 'restored note content loads');
+    const position = await restoredPage.evaluate('window.__TAURI__.window.getCurrentWindow().outerPosition()');
+    assert.deepEqual({x: position.x, y: position.y}, savedPosition);
+    assert.equal(restoredState().open, true);
+    assert.equal((await targets()).filter(tab => tab.url.endsWith('/note.html')).length, existingNotes.size + 1);
+    fs.renameSync(restoredFolder, offlineFolder);
+    await delay(2500);
+    assert.equal(restoredState().open, true, 'temporary disconnect does not clear the open flag');
+    assert(await restoredPage.evaluate('window.__stickyEditor.getText().includes("Restore fixture")'));
+    fs.renameSync(offlineFolder, restoredFolder);
+    fs.unlinkSync(path.join(restoredFolder, 'restore.md'));
+    await until(() => restoredState().open === false, 'deleting a note from an available folder still closes it');
+  } finally {
+    restoredPage.close();
+  }
+  console.log('Built app: offline startup preserves the open flag, restores at the saved position, and distinguishes disconnect from deletion');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
