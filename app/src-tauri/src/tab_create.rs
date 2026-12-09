@@ -123,7 +123,7 @@ fn create(app:&AppHandle,request:&Creation)->Result<String,String>{
     mark_dirty(&state);
     {let _guard=state.config_writes.lock().unwrap();let bytes=serde_json::to_vec_pretty(&*state.cfg.lock().unwrap()).map_err(|e|e.to_string())?;atomic_write(&state.cfg_path,&bytes)?;}
     drop(writer);
-    open_window_with(app,&file,true,None,Some((rect,area))).map_err(|e|format!("付箋は保存しましたが開けません。一覧から開いてください: {e}"))?;
+    open_window_with(app,&file,true,None,Some((rect,area)),None).map_err(|e|format!("付箋は保存しましたが開けません。一覧から開いてください: {e}"))?;
     Ok(key)
 }
 

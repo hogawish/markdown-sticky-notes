@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.20.1
+
+- Keep the open state and positions of notes whose folder is unavailable at startup. Restore them automatically when the folder becomes accessible again.
+- Keep an already open note visible if its registered folder temporarily disconnects.
+
 ## 0.20.0
 
 - Assign Cut, Copy, and Paste to directions in the note's mouse menu. Cut and Copy use the selected text. Paste uses the previous selection or caret and supports text, links, and screenshots.

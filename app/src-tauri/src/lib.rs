@@ -422,10 +422,19 @@ fn shell_path(p: &Path) -> String {
 
 /// 画面から渡された付箋のパスの検査。登録フォルダの直下の .md だけを受け付ける。
 fn checked(st: &AppState, path: &str) -> Result<PathBuf, String> {
-    if !Path::new(path).exists() {
-        return Err("gone".into());
+    let path = Path::new(path);
+    if let Err(error) = path.metadata() {
+        // A disconnected folder must not look like a deleted note to polling.
+        if error.kind() == std::io::ErrorKind::NotFound {
+            let parent = path.parent().and_then(Path::to_str).ok_or("付箋フォルダが見つかりません")?;
+            if registered_dir(st, parent).is_ok_and(|dir| dir.read_dir().is_ok()) {
+                return Err("gone".into());
+            }
+            return Err("付箋フォルダにアクセスできません".into());
+        }
+        return Err(error.to_string());
     }
-    let p = PathBuf::from(path).canonicalize().map_err(|e| e.to_string())?;
+    let p = path.canonicalize().map_err(|e| e.to_string())?;
     folder_move::ensure_available(st,&p)?;
     let parent = p.parent().map(Path::to_path_buf);
     let folders = st.cfg.lock().unwrap().folders.clone();
@@ -499,7 +508,7 @@ struct OpenRequest {
 
 /// 付箋の窓を開く。focus=false なら、いま作業している窓からフォーカスを奪わない(起動時の自動復元用)。
 fn open_window(app: &AppHandle, path: &Path, focus: bool) -> Result<(), String> {
-    open_window_with(app, path, focus, None, None).map(|_| ())
+    open_window_with(app, path, focus, None, None, None).map(|_| ())
 }
 
 /// `open_window` に、位置・前面固定の指示を付けられる版。すでに開いていれば、その窓を動かす。
@@ -510,6 +519,7 @@ fn open_window_with(
     focus: bool,
     req: Option<&OpenRequest>,
     initial_attachment: Option<(follow::Rect, follow::Rect)>,
+    restore_key: Option<&str>,
 ) -> Result<serde_json::Value, String> {
     let st = app.state::<AppState>();
     let moving_gate=st.moving_folder.lock().unwrap();
@@ -523,6 +533,15 @@ fn open_window_with(
     // Folder operations check the pending-open registry before changing files.
     drop(moving_gate);
     let label = label_for(&key);
+    if let Some(saved) = restore_key {
+        if st.quit_requested.load(Ordering::SeqCst)
+            || !st.cfg.lock().unwrap().notes.get(saved).is_some_and(|note| note.open)
+            || app.get_webview_window(&label).is_some()
+        {
+            // The user already opened or closed it while the retry was pending.
+            return Ok(serde_json::Value::Null);
+        }
+    }
     if let Some(w) = app.get_webview_window(&label) {
         let restored = w.hwnd().ok().is_some_and(|hwnd| follow::restore_parked_note(hwnd.0 as usize));
         if restored { note_shelf::remove(app, &label); }
@@ -619,6 +638,32 @@ fn open_window_with(
     }
     mark_dirty(&st);
     apply_request(app, &w, &key, req)
+}
+
+fn try_restore_note(app: &AppHandle, saved: &str) -> bool {
+    let st = app.state::<AppState>();
+    if !st.cfg.lock().unwrap().notes.get(saved).is_some_and(|note| note.open) {
+        return true;
+    }
+    let Ok(path) = checked(&st, saved) else { return false };
+    if fs::File::open(&path).is_err() {
+        return false;
+    }
+    open_window_with(app, &path, false, None, None, Some(saved)).is_ok()
+}
+
+fn retry_startup_restore(app: AppHandle, mut pending: Vec<String>) {
+    std::thread::spawn(move || {
+        let mut delay = Duration::from_secs(2);
+        while !pending.is_empty() {
+            std::thread::sleep(delay);
+            if app.state::<AppState>().quit_requested.load(Ordering::SeqCst) {
+                break;
+            }
+            pending.retain(|path| !try_restore_note(&app, path));
+            delay = (delay * 2).min(Duration::from_secs(30));
+        }
+    });
 }
 
 /// 外からの指示(位置・前面固定)を、窓に当てる。指示が無ければ、いまの状態を返すだけ。
@@ -768,7 +813,7 @@ fn exec_open(
     if attached && (!placement.is_keep() || pin.is_some()) {
         return Err("他のアプリの窓に貼り付けている付箋は、位置・前面固定を外から変えられません(貼り付けを外してください)".into());
     }
-    open_window_with(app, &p, focus, Some(&OpenRequest { placement, pin }), None)
+    open_window_with(app, &p, focus, Some(&OpenRequest { placement, pin }), None, None)
 }
 
 /// 付箋の窓を閉じるよう求める。保存してから閉じる(保存に失敗・競合したときは、入力を残して閉じない)。
@@ -2567,19 +2612,18 @@ pub fn run() {
                 .filter(|(_, n)| n.open)
                 .map(|(p, _)| p.clone())
                 .collect();
-            let mut opened = 0;
-            for p in to_open {
-                if let Ok(pp) = checked(&st, &p) {
-                    if open_window(app.handle(), &pp, false).is_ok() {
-                        opened += 1;
-                    }
-                }
-            }
+            let previous_count = to_open.len();
+            let pending: Vec<_> = to_open.into_iter()
+                .filter(|path| !try_restore_note(app.handle(), path))
+                .collect();
             // コマンドライン付きで起動されたとき(動いているアプリが無かった場合)も、同じ処理で実行する
             let startup_args: Vec<String> = env::args().collect();
             let cli_start = !matches!(cli::parse(startup_args.get(1..).unwrap_or(&[])), Ok(None));
-            if opened == 0 && !cli_start {
+            if pending.len() == previous_count && !cli_start {
                 show_list(app.handle(), false);
+            }
+            if !pending.is_empty() {
+                retry_startup_restore(app.handle().clone(), pending);
             }
             if cli_start {
                 let cwd = env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
