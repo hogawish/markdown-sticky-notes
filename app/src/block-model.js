@@ -6,7 +6,7 @@ const PREFIX_RE = /^(\s*)(#{1,6}\s+|>\s?|(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?
 const TOGGLE_RE = /^([ \t]*)-[ \t]+\[>\](?:[ \t]+(#{1,3})[ \t]+|[ \t]+|$)/;
 export const togglePrefixLength = text => TOGGLE_RE.exec(text)?.[0].length ?? 0;
 export const toggleHeadingLevel = text => TOGGLE_RE.exec(text)?.[2]?.length ?? 0;
-const FENCE_RE = /^\s*```/;
+const FENCE_RE = /^\s*(`{3,}|~{3,})/;
 
 /** 行の文字から、ブロックの種類を返す。見出し4〜6は null(メニューに無い)。 */
 export function blockTypeOf(text) {
@@ -70,15 +70,27 @@ export function childIndentOf(text) {
 
 /** 行 i が、コードの囲み(```)の中なら、その範囲 [start, end]。そうでなければ null。 */
 export function fenceRange(lines, i) {
-  let open = -1;
-  for (let k = 0; k < lines.length; k++) {
-    if (!FENCE_RE.test(lines[k])) continue;
-    if (open < 0) { open = k; continue; }
-    if (i >= open && i <= k) return [open, k];
-    if (k > i) return null;
-    open = -1;
+  for (const [start, end] of fenceRanges(lines)) {
+    if (i < start) break;
+    if (i <= end) return [start, end];
   }
-  return open >= 0 && i >= open ? [open, lines.length - 1] : null;
+  return null;
+}
+
+export function* fenceRanges(lines) {
+  let open;
+  for (let k = 0; k < lines.length; k++) {
+    const match = FENCE_RE.exec(lines[k]);
+    if (!match) continue;
+    const marker = match[1];
+    if (!open) {
+      open = {line: k, marker};
+    } else if (marker[0] === open.marker[0] && marker.length >= open.marker.length && !lines[k].slice(match[0].length).trim()) {
+      yield [open.line, k];
+      open = undefined;
+    }
+  }
+  if (open) yield [open.line, lines.length - 1];
 }
 
 /**

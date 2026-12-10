@@ -17,6 +17,87 @@ async function targets() {return (await fetch('http://127.0.0.1:18291/json/list'
 async function until(predicate,label,timeout=10000) {const start=Date.now();while(Date.now()-start<timeout){const result=await predicate();if(result)return result;await delay(100);}throw Error('Timed out: '+label);}
 const {spawn}=require('node:child_process');
 
+async function checkBlockRange(page) {
+  const original = '# Restore fixture\nAlpha\nBeta\nGamma\nOutside\n';
+  await page.evaluate(`window.__stickyEditor.setText(${JSON.stringify(original)})`);
+  const tabsBefore = new Set((await targets()).map(tab => tab.id));
+  const mouse = (point, type, modifiers, extra = {}) => page.call('Input.dispatchMouseEvent', {type, ...point, modifiers, ...extra});
+  const clickHandle = async (line, modifiers = 0) => {
+    const linePoint = await page.evaluate(`(() => {
+      const rect = document.querySelectorAll('.cm-content .cm-line')[${line - 1}].getBoundingClientRect();
+      return {x: rect.left + 10, y: (rect.top + rect.bottom) / 2};
+    })()`);
+    await mouse(linePoint, 'mouseMoved', modifiers);
+    const handlePoint = await page.evaluate(`(() => {
+      const handle = document.querySelector('.cm-block-handle[data-line="${line}"]:not([hidden])');
+      const rect = handle.getBoundingClientRect();
+      return {x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2};
+    })()`);
+    await mouse(handlePoint, 'mouseMoved', modifiers);
+    const left = {button: 'left', clickCount: 1};
+    await mouse(handlePoint, 'mousePressed', modifiers, left);
+    await mouse(handlePoint, 'mouseReleased', modifiers, left);
+  };
+  const undo = async () => {
+    const key = {key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: 2};
+    await page.call('Input.dispatchKeyEvent', {type: 'rawKeyDown', ...key});
+    await page.call('Input.dispatchKeyEvent', {type: 'keyUp', ...key});
+    await until(() => page.evaluate(`window.__stickyEditor.getText() === ${JSON.stringify(original)}`), 'one Ctrl+Z undoes the range edit');
+  };
+  const shift = (type, modifiers) => page.call('Input.dispatchKeyEvent', {type, modifiers, key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16});
+  const extend = async (line, panel) => {
+    await shift('rawKeyDown', 8);
+    await until(() => panel.evaluate('!document.body.querySelector(".cm-block-menu")'), 'Shift clears the first popup to reach other handles');
+    await clickHandle(line, 8);
+    await shift('keyUp', 0);
+    await until(() => page.evaluate(`document.querySelector('.cm-block-handle[data-line="${line}"][aria-expanded="true"]') !== null`), 'menu is anchored to the last clicked block');
+    assert.deepEqual(await page.evaluate('[...document.querySelectorAll(".cm-block-selected")].map(line => line.textContent)'), ['Alpha', 'Beta', 'Gamma']);
+  };
+  const clickChoice = async (panel, selector) => {
+    const point = await until(() => panel.evaluate(`(() => {
+      const button = document.querySelector('.cm-block-menu ${selector}');
+      if (!button) return null;
+      const rect = button.getBoundingClientRect();
+      return {x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2};
+    })()`), 'range action is in the regular menu');
+    const left = {button: 'left', clickCount: 1, ...point};
+    await panel.call('Input.dispatchMouseEvent', {type: 'mousePressed', ...left});
+    await panel.call('Input.dispatchMouseEvent', {type: 'mouseReleased', ...left});
+  };
+  await clickHandle(2);
+  const panel = await connect(await until(async () => (await targets()).find(tab => tab.url === 'about:blank' && !tabsBefore.has(tab.id)), 'block menu popup'));
+  try {
+    await until(() => panel.evaluate('!!document.body.querySelector(".cm-block-menu")'), 'first click opens regular block menu');
+    await extend(4, panel);
+    await clickChoice(panel, '[data-type="bullet"]');
+    await until(() => page.evaluate('window.__stickyEditor.getText().includes("- Alpha\\n- Beta\\n- Gamma\\nOutside")'), 'three block types changed together');
+    await undo();
+    await clickHandle(4);
+    await until(() => panel.evaluate('!!document.body.querySelector(".cm-block-menu")'), 'range can start from the lower block');
+    await extend(2, panel);
+    await clickChoice(panel, '[data-background="blue"]');
+    const colored = original.replace(/Alpha|Beta|Gamma/g, '$& <!-- sticky-bg:blue -->');
+    await until(() => page.evaluate(`window.__stickyEditor.getText() === ${JSON.stringify(colored)}`), 'three backgrounds changed together');
+    await undo();
+    const marker = ' <!-- sticky-bg:blue -->';
+    for (const [head, split] of [[5, 'Alpha' + marker + '\nBeta'], [10, 'Alpha Beta' + marker + '\n']]) {
+      await page.evaluate(`(() => {
+        const editor = window.__stickyEditor;
+        editor.setText(${JSON.stringify('Alpha Beta' + marker)});
+        editor.view.dispatch({selection: {anchor: ${head}}});
+        editor.focus();
+      })()`);
+      const key = {key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13};
+      await page.call('Input.dispatchKeyEvent', {type: 'rawKeyDown', ...key});
+      await page.call('Input.dispatchKeyEvent', {type: 'keyUp', ...key});
+      await until(() => page.evaluate(`window.__stickyEditor.getText() === ${JSON.stringify(split)}`), 'Enter keeps the color on the original line');
+    }
+    await page.evaluate(`window.__stickyEditor.setText(${JSON.stringify(original)})`);
+  } finally {
+    panel.close();
+  }
+}
+
 
 
 
@@ -274,6 +355,9 @@ let app, page, otherNote, notePanel, fixture, lines;
     assert.deepEqual({x: position.x, y: position.y}, savedPosition);
     assert.equal(restoredState().open, true);
     assert.equal((await targets()).filter(tab => tab.url.endsWith('/note.html')).length, existingNotes.size + 1);
+    await checkBlockRange(restoredPage);
+    await until(() => fs.readFileSync(path.join(restoredFolder, 'restore.md'), 'utf8').includes('Alpha\nBeta\nGamma\nOutside'), 'undo saved before disconnect');
+    console.log('Built app: Shift-click selects a block range in both directions; type and background each undo in one Ctrl+Z');
     fs.renameSync(restoredFolder, offlineFolder);
     await delay(2500);
     assert.equal(restoredState().open, true, 'temporary disconnect does not clear the open flag');
