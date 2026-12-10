@@ -33,14 +33,28 @@ function* colorableLines(lines, first = 0, last = lines.length - 1) {
   while (first <= last) yield first++;
 }
 
+function* backgroundTargets(doc, first, last) {
+  const lines = doc.toString().split("\n");
+  for (const i of colorableLines(lines, first - 1, last - 1)) {
+    if (first === last || lines[i].trim()) yield doc.line(i + 1);
+  }
+}
+
+export function selectedBlockBackground(doc, first, last) {
+  let common;
+  for (const line of backgroundTargets(doc, first, last)) {
+    const color = blockBackground(line.text)?.name ?? "none";
+    if (common !== undefined && common !== color) return null;
+    common = color;
+  }
+  return common ?? null;
+}
+
 export function setBlockBackground(view, first, name, last = first) {
   if (!colors.has(name)) return;
   const {state} = view;
-  const lines = state.doc.toString().split("\n");
   const changes = [];
-  for (const i of colorableLines(lines, first - 1, last - 1)) {
-    const line = state.doc.line(i + 1);
-    if (first !== last && !line.text.trim()) continue;
+  for (const line of backgroundTargets(state.doc, first, last)) {
     const bg = blockBackground(line.text);
     if ((bg?.name ?? "none") === name) continue;
     changes.push({

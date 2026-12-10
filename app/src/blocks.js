@@ -7,7 +7,7 @@ import { syntaxTree } from "@codemirror/language";
 import { isolateHistory } from "@codemirror/commands";
 import { editorMenuPanel } from "./note-panel.js";
 import { foldedTexts, refold } from "./folding.js";
-import { BLOCK_BACKGROUNDS, blockBackground, setBlockBackground } from "./block-background.js";
+import { BLOCK_BACKGROUNDS, blockBackground, selectedBlockBackground, setBlockBackground } from "./block-background.js";
 import {
   blockTypeOf, convertLine, blockRange, fenceRange, moveBlock, siblingDest, indentTarget,
   indentOf, isListLine, childIndentOf, togglePrefixLength,
@@ -274,7 +274,8 @@ export const blockHandle = ViewPlugin.fromClass(
       };
       this.onBlur = async () => {
         const menu = this.menu;
-        if (!menu || !this.keepMenuFocus) return;
+        if (!menu) { this.rangeAnchor = null; return; }
+        if (!this.keepMenuFocus) return;
         const panel = view.state.facet(editorMenuPanel);
         // Clicking the native panel can blur this WebView before the button's
         // click arrives. The panel and its source are one focus scope.
@@ -312,7 +313,10 @@ export const blockHandle = ViewPlugin.fromClass(
       if (this.drag || this.press || this.handle.contains(e.target) || this.menu?.contains(e.target)) return;
       const view = this.view;
       const rect = view.contentDOM.getBoundingClientRect();
-      if (e.clientY < rect.top || e.clientY > rect.bottom) { this.hide(); return; }
+      if (e.clientY < rect.top || e.clientY > rect.bottom) {
+        if (!this.menu) this.hide();
+        return;
+      }
       const block = view.lineBlockAtHeight(e.clientY - view.documentTop);
       this.place(view.state.doc.lineAt(block.from).number);
     }
@@ -474,6 +478,7 @@ export const blockHandle = ViewPlugin.fromClass(
         b.addEventListener("mousedown", (e) => e.preventDefault());
         b.addEventListener("click", () => {
           if (!isCurrent()) return;
+          this.rangeAnchor = null;
           this.closeMenu();
           if (first === last) setBlockType(view, first, type);
           else setSelectedBlockTypes(view, first, last, type);
@@ -484,10 +489,7 @@ export const blockHandle = ViewPlugin.fromClass(
       const colors = document.createElement("div");
       colors.className = "cm-block-backgrounds";
       colors.setAttribute("aria-label", "ブロックの背景色");
-      let bg = blockBackground(view.state.doc.line(first).text)?.name ?? "none";
-      for (let n = first + 1; bg !== null && n <= last; n++) {
-        if ((blockBackground(view.state.doc.line(n).text)?.name ?? "none") !== bg) bg = null;
-      }
+      const bg = selectedBlockBackground(view.state.doc, first, last);
       for (const [name, label, color] of BLOCK_BACKGROUNDS) {
         const b = document.createElement("button");
         b.type = "button"; b.title = label; b.dataset.background = name;
@@ -498,6 +500,7 @@ export const blockHandle = ViewPlugin.fromClass(
         b.addEventListener("mousedown", e => e.preventDefault());
         b.addEventListener("click", () => {
           if (!isCurrent()) return;
+          this.rangeAnchor = null;
           this.closeMenu();
           setBlockBackground(view, first, name, last);
           view.focus();
