@@ -287,7 +287,8 @@ export const blockHandle = ViewPlugin.fromClass(
       };
       this.onKey = (e) => {
         // Make lower handles reachable if the first popup covers them.
-        if (e.key === "Shift" && !e.repeat && this.rangeAnchor !== null) this.closeMenu();
+        if (e.key === "Shift" && !e.repeat && this.rangeAnchor !== null
+            && !this.menu?.contains(e.target)) this.closeMenu();
         if (e.key !== "Escape") return;
         this.rangeAnchor = null;
         if (this.drag) { e.preventDefault(); this.endDrag(false); }
@@ -530,7 +531,10 @@ export const blockHandle = ViewPlugin.fromClass(
             m.remove();
           },
         }).then(geometry => {
-          if (!geometry && this.menu === m) this.closeMenu();
+          if (!geometry && this.menu === m) {
+            this.rangeAnchor = null;
+            this.closeMenu();
+          }
         });
         return;
       }
