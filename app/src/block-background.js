@@ -1,9 +1,9 @@
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
 import { keymap } from "@codemirror/view";
-import { EditorState, Prec } from "@codemirror/state";
+import { EditorState, Prec, Transaction } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
 import { livePreviewFlag } from "./live-preview.js";
-import { fenceRanges } from "./block-model.js";
+import { fenceRange, fenceRanges } from "./block-model.js";
 
 export const BLOCK_BACKGROUNDS = [
   ["none", "なし", "transparent"], ["gray", "グレー", "#e8e7e4"],
@@ -86,6 +86,32 @@ const plugin=ViewPlugin.fromClass(class {
   constructor(view){Object.assign(this,decorate(view));}
   update(u){if(u.docChanged || u.state.facet(livePreviewFlag)!==u.startState.facet(livePreviewFlag)) Object.assign(this,decorate(u.view));}
 },{decorations:v=>v.all,provide:p=>EditorView.atomicRanges.of(v=>v.plugin(p)?.hidden ?? Decoration.none)});
+
+// Enter splits the visible text; the stored suffix stays on the original block.
+export const keepBackgroundOnSplit = EditorState.transactionFilter.of(tr => {
+  if (!tr.docChanged || tr.annotation(Transaction.userEvent) !== "input") return tr;
+  const {doc} = tr.startState;
+  const changes = [];
+  tr.changes.iterChanges((from, to, nextFrom, _nextTo, inserted) => {
+    if (inserted.lines === 1) return;
+    const line = doc.lineAt(from);
+    const bg = blockBackground(line.text);
+    if (!bg) return;
+    const suffix = line.text.slice(bg.from);
+    // CodeMirror may trim the delimiter space while inserting the newline.
+    if (to > line.to - suffix.trimStart().length) return;
+    if (fenceRange(doc.toString().split("\n"), line.number - 1)) return;
+    const original = tr.newDoc.lineAt(nextFrom);
+    const survivingFrom = Math.max(to, line.from + bg.from);
+    const suffixFrom = tr.changes.mapPos(survivingFrom, 1);
+    const suffixTo = tr.changes.mapPos(line.to, -1);
+    if (!original.text.trim() || suffixFrom <= original.to
+        || tr.newDoc.sliceString(suffixFrom, suffixTo) !== doc.sliceString(survivingFrom, line.to)) return;
+    changes.push({from: original.to, insert: suffix}, {from: suffixFrom, to: suffixTo});
+  });
+  return changes.length ? [tr, {changes, sequential: true}] : tr;
+});
+
 // Joining lines with Backspace/Delete must not strand a hidden suffix in the body.
 export const normalizeBackgrounds=EditorState.transactionFilter.of(tr=>{
   if(!tr.docChanged) return tr;
@@ -108,7 +134,7 @@ export const normalizeBackgrounds=EditorState.transactionFilter.of(tr=>{
   }
   return changes.length ? [tr,{changes,sequential:true}] : tr;
 });
-export const blockBackgrounds=[plugin,normalizeBackgrounds,Prec.highest(keymap.of([{key:"Enter",run(view){
+export const blockBackgrounds=[plugin,normalizeBackgrounds,keepBackgroundOnSplit,Prec.highest(keymap.of([{key:"Enter",run(view){
   const sel=view.state.selection.main;
   if(!sel.empty || !view.state.facet(livePreviewFlag)) return false;
   const line=view.state.doc.lineAt(sel.head),bg=blockBackground(line.text);

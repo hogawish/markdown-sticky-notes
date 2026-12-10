@@ -79,6 +79,20 @@ async function checkBlockRange(page) {
     const colored = original.replace(/Alpha|Beta|Gamma/g, '$& <!-- sticky-bg:blue -->');
     await until(() => page.evaluate(`window.__stickyEditor.getText() === ${JSON.stringify(colored)}`), 'three backgrounds changed together');
     await undo();
+    const marker = ' <!-- sticky-bg:blue -->';
+    for (const [head, split] of [[5, 'Alpha' + marker + '\nBeta'], [10, 'Alpha Beta' + marker + '\n']]) {
+      await page.evaluate(`(() => {
+        const editor = window.__stickyEditor;
+        editor.setText(${JSON.stringify('Alpha Beta' + marker)});
+        editor.view.dispatch({selection: {anchor: ${head}}});
+        editor.focus();
+      })()`);
+      const key = {key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13};
+      await page.call('Input.dispatchKeyEvent', {type: 'rawKeyDown', ...key});
+      await page.call('Input.dispatchKeyEvent', {type: 'keyUp', ...key});
+      await until(() => page.evaluate(`window.__stickyEditor.getText() === ${JSON.stringify(split)}`), 'Enter keeps the color on the original line');
+    }
+    await page.evaluate(`window.__stickyEditor.setText(${JSON.stringify(original)})`);
   } finally {
     panel.close();
   }

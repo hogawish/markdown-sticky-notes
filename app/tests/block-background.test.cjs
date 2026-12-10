@@ -60,3 +60,26 @@ test('joining colored lines keeps one hidden suffix at the end, without changing
   state=state.update({changes:{from:4,insert:'x'}}).state;
   assert.equal(state.doc.line(2).text,'xone <!-- sticky-bg:yellow --> text');
 });
+
+test('Enter keeps the background on the original block when splitting text or continuing a list', async () => {
+  const {EditorState}=await import('@codemirror/state');
+  const {history,insertNewlineAndIndent,undo}=await import('@codemirror/commands');
+  const {markdown,insertNewlineContinueMarkup}=await import('@codemirror/lang-markdown');
+  const {keepBackgroundOnSplit,normalizeBackgrounds}=await backgrounds;
+  const marker=' <!-- sticky-bg:blue -->';
+  for (const {text,head,after,command} of [
+    {text:'Alpha Beta',head:5,after:`Alpha${marker}\nBeta`,command:insertNewlineAndIndent},
+    {text:'Alpha Beta',head:10,after:`Alpha Beta${marker}\n`,command:insertNewlineAndIndent},
+    {text:'Alpha Beta',head:0,after:`\nAlpha Beta${marker}`,command:insertNewlineAndIndent},
+    {text:'- AlphaBeta',head:7,after:`- Alpha${marker}\n- Beta`,command:insertNewlineContinueMarkup},
+  ]) {
+    const before=text+marker;
+    let state=EditorState.create({doc:before,selection:{anchor:head},extensions:[history(),markdown(),normalizeBackgrounds,keepBackgroundOnSplit]});
+    const view={get state(){return state;},dispatch(tr){state=tr.state;}};
+    assert(command(view));
+    assert.equal(state.doc.toString(),after);
+    assert(undo(view));
+    assert.equal(state.doc.toString(),before);
+    assert.equal(state.selection.main.head,head);
+  }
+});

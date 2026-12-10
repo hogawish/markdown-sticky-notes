@@ -4,6 +4,7 @@
 
 - Click a block handle, then Shift-click another handle to select the range in either direction. The regular block menu opens at the last handle.
 - Change the selected blocks' type or background color together. Each change can be undone with one Ctrl+Z.
+- Keep a block's background color on the original line when Enter splits it or starts a new line.
 
 ## 0.20.1
 
