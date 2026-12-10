@@ -1,8 +1,9 @@
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
 import { keymap } from "@codemirror/view";
 import { EditorState, Prec } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
 import { livePreviewFlag } from "./live-preview.js";
-import { fenceRange } from "./block-model.js";
+import { fenceRanges } from "./block-model.js";
 
 export const BLOCK_BACKGROUNDS = [
   ["none", "なし", "transparent"], ["gray", "グレー", "#e8e7e4"],
@@ -23,22 +24,43 @@ export function withBlockBackground(text, name) {
   const body = old ? text.slice(0, old.from) : text;
   return body + (name === "none" ? "" : ` <!-- sticky-bg:${name} -->`);
 }
-export function setBlockBackground(view, lineNo, name) {
-  const lines = view.state.doc.toString().split("\n");
-  // Code contents stay literal. Their existing code background is preserved.
-  if (fenceRange(lines, lineNo - 1)) return;
-  const line = view.state.doc.line(lineNo);
-  const insert = withBlockBackground(line.text, name);
-  if (insert === line.text) return;
-  const head = Math.min(view.state.selection.main.head, line.from + (blockBackground(insert)?.from ?? insert.length));
-  view.dispatch({changes: {from:line.from,to:line.to,insert}, selection:{anchor:head}, userEvent:"input.background"});
+function* colorableLines(lines, first = 0, last = lines.length - 1) {
+  for (const [start, end] of fenceRanges(lines)) {
+    if (start > last) break;
+    while (first < start) yield first++;
+    first = Math.max(first, end + 1);
+  }
+  while (first <= last) yield first++;
+}
+
+export function setBlockBackground(view, first, name, last = first) {
+  if (!colors.has(name)) return;
+  const {state} = view;
+  const lines = state.doc.toString().split("\n");
+  const changes = [];
+  for (const i of colorableLines(lines, first - 1, last - 1)) {
+    const line = state.doc.line(i + 1);
+    if (first !== last && !line.text.trim()) continue;
+    const bg = blockBackground(line.text);
+    if ((bg?.name ?? "none") === name) continue;
+    changes.push({
+      from: line.from + (bg?.from ?? line.length),
+      to: line.to,
+      insert: name === "none" ? "" : ` <!-- sticky-bg:${name} -->`,
+    });
+  }
+  if (!changes.length) return;
+  const selection = first === last
+    ? {anchor: Math.min(state.selection.main.head, changes[0].from)}
+    : undefined;
+  view.dispatch({changes, selection, annotations: isolateHistory.of("full"), userEvent: "input.background"});
 }
 function decorate(view) {
   const ranges = [], hidden = [];
   const lines = view.state.doc.toString().split("\n");
-  for (let i=0;i<lines.length;i++) {
+  for (const i of colorableLines(lines)) {
     const bg=blockBackground(lines[i]);
-    if (!bg || fenceRange(lines,i)) continue;
+    if (!bg) continue;
     const line=view.state.doc.line(i+1);
     const hex=BLOCK_BACKGROUNDS.find(c=>c[0]===bg.name)[2];
     ranges.push(Decoration.line({attributes:{style:`background-color:${hex};color:#222;border-radius:3px`}}).range(line.from));
@@ -54,8 +76,8 @@ const plugin=ViewPlugin.fromClass(class {
 export const normalizeBackgrounds=EditorState.transactionFilter.of(tr=>{
   if(!tr.docChanged) return tr;
   const lines=tr.newDoc.toString().split("\n"), changes=[];
-  for(let i=0;i<lines.length;i++){
-    if(!lines[i].includes('<!-- sticky-bg:') || fenceRange(lines,i)) continue;
+  for (const i of colorableLines(lines)) {
+    if(!lines[i].includes('<!-- sticky-bg:')) continue;
     let color=null;
     const body=lines[i].replace(/ ?<!-- sticky-bg:([a-z]+) -->/g,(text,name)=>{
       if(!colors.has(name) || name==='none')return text;

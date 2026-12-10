@@ -70,15 +70,22 @@ export function childIndentOf(text) {
 
 /** 行 i が、コードの囲み(```)の中なら、その範囲 [start, end]。そうでなければ null。 */
 export function fenceRange(lines, i) {
+  for (const [start, end] of fenceRanges(lines)) {
+    if (i < start) break;
+    if (i <= end) return [start, end];
+  }
+  return null;
+}
+
+export function* fenceRanges(lines) {
   let open = -1;
   for (let k = 0; k < lines.length; k++) {
     if (!FENCE_RE.test(lines[k])) continue;
     if (open < 0) { open = k; continue; }
-    if (i >= open && i <= k) return [open, k];
-    if (k > i) return null;
+    yield [open, k];
     open = -1;
   }
-  return open >= 0 && i >= open ? [open, lines.length - 1] : null;
+  if (open >= 0) yield [open, lines.length - 1];
 }
 
 /**

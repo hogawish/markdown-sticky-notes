@@ -233,6 +233,8 @@ export const blockHandle = ViewPlugin.fromClass(
       this.view = view;
       this.line = 0;
       this.menu = null;
+      this.rangeAnchor = null;
+      this.menuLine = null;
       this.press = null;   // つまみを押した位置 {x, y, line}
       this.drag = null;    // ドラッグ中 {lines, from, to, target}
       this.suppressClick = false;
@@ -249,11 +251,11 @@ export const blockHandle = ViewPlugin.fromClass(
       h.hidden = true;
       h.addEventListener("mousedown", (e) => {
         e.preventDefault(); // 入力欄のカーソルを動かさない
-        if (e.button === 0) this.press = { x: e.clientX, y: e.clientY, line: this.line };
+        if (e.button === 0 && !e.shiftKey) this.press = { x: e.clientX, y: e.clientY, line: this.line };
       });
       h.addEventListener("click", (e) => {
         if (this.suppressClick) { this.suppressClick = false; return; }
-        this.toggleMenu(e.detail !== 0 || document.activeElement !== h);
+        this.clickHandle(e.shiftKey, e.detail !== 0 || document.activeElement !== h);
       });
       view.dom.appendChild(h);
 
@@ -266,7 +268,9 @@ export const blockHandle = ViewPlugin.fromClass(
       this.onLeave = () => { if (!this.menu && !this.drag) this.hide(); };
       this.onScroll = () => { if (!this.menu && !this.drag) this.hide(); };
       this.onDocDown = (e) => {
-        if (this.menu && !this.menu.contains(e.target) && !this.handle.contains(e.target)) this.closeMenu();
+        if (this.handle.contains(e.target) || this.menu?.contains(e.target)) return;
+        this.rangeAnchor = null;
+        this.closeMenu();
       };
       this.onBlur = async () => {
         const menu = this.menu;
@@ -275,10 +279,16 @@ export const blockHandle = ViewPlugin.fromClass(
         // Clicking the native panel can blur this WebView before the button's
         // click arrives. The panel and its source are one focus scope.
         if (panel && await panel.hasFocus().catch(() => false)) return;
-        if (this.menu === menu) this.closeMenu();
+        if (this.menu === menu) {
+          this.rangeAnchor = null;
+          this.closeMenu();
+        }
       };
       this.onKey = (e) => {
+        // Make lower handles reachable if the first popup covers them.
+        if (e.key === "Shift" && !e.repeat && this.rangeAnchor !== null) this.closeMenu();
         if (e.key !== "Escape") return;
+        this.rangeAnchor = null;
         if (this.drag) { e.preventDefault(); this.endDrag(false); }
         else if (this.menu) { e.preventDefault(); this.closeMenu(); }
       };
@@ -299,7 +309,7 @@ export const blockHandle = ViewPlugin.fromClass(
 
     /** マウスのある行に、つまみを合わせる。 */
     track(e) {
-      if (this.menu || this.drag || this.press || this.handle.contains(e.target)) return;
+      if (this.drag || this.press || this.handle.contains(e.target) || this.menu?.contains(e.target)) return;
       const view = this.view;
       const rect = view.contentDOM.getBoundingClientRect();
       if (e.clientY < rect.top || e.clientY > rect.bottom) { this.hide(); return; }
@@ -317,6 +327,7 @@ export const blockHandle = ViewPlugin.fromClass(
       h.style.top = `${c.top - host.top}px`;
       h.style.height = `${c.bottom - c.top}px`;
       h.dataset.line = String(lineNo);
+      h.setAttribute("aria-expanded", String(this.menuLine === lineNo));
       h.hidden = false;
     }
 
@@ -333,6 +344,7 @@ export const blockHandle = ViewPlugin.fromClass(
         const i = this.press.line - 1;
         if (i < 0 || i >= lines.length) { this.press = null; return; }
         const [from, to] = blockRange(lines, i);
+        this.rangeAnchor = null;
         this.closeMenu();
         this.drag = { lines, from, to, target: null };
         view.dom.classList.add("cm-dragging");
@@ -410,18 +422,37 @@ export const blockHandle = ViewPlugin.fromClass(
 
     // ---- 種類のメニュー ----
 
-    toggleMenu(keepFocus) {
-      if (this.menu) { this.closeMenu(); return; }
+    clickHandle(extend, keepFocus) {
       const view = this.view;
       if (this.line < 1 || this.line > view.state.doc.lines) return;
+      const wasOpen = this.menuLine === this.line;
+      this.closeMenu();
+      if (extend && this.rangeAnchor !== null) {
+        const anchorLine = this.rangeAnchor;
+        const first = Math.min(anchorLine, this.line);
+        const last = Math.max(anchorLine, this.line);
+        const from = view.state.doc.line(first).from;
+        const to = view.state.doc.line(last).to;
+        view.dispatch({selection: anchorLine <= this.line ? {anchor: from, head: to} : {anchor: to, head: from}});
+        this.rangeAnchor = anchorLine;
+        this.openMenu(keepFocus, first, last);
+      } else if (!wasOpen) {
+        this.openMenu(keepFocus, ...selectedBlockRange(view.state, this.line));
+        this.rangeAnchor = this.line;
+      } else {
+        this.rangeAnchor = null;
+      }
+    }
+
+    openMenu(keepFocus, first, last) {
+      const view = this.view;
       const m = document.createElement("div");
       m.className = "cm-block-menu";
       m.setAttribute("role", "menu");
-      const [first, last] = selectedBlockRange(view.state, this.line);
       const lineNo = this.line;
       const line = view.state.doc.line(lineNo);
       const range = view.state.selection.main;
-      if (keepFocus && (range.empty || line.from >= range.to || line.to < range.from)) {
+      if (keepFocus && first === last && (range.empty || line.from >= range.to || line.to < range.from)) {
         // The mouse-selected block should also be the editor's clipboard target.
         view.dispatch({selection: {anchor: line.from, head: line.to}});
       }
@@ -453,7 +484,10 @@ export const blockHandle = ViewPlugin.fromClass(
       const colors = document.createElement("div");
       colors.className = "cm-block-backgrounds";
       colors.setAttribute("aria-label", "ブロックの背景色");
-      const bg = blockBackground(line.text)?.name ?? "none";
+      let bg = blockBackground(view.state.doc.line(first).text)?.name ?? "none";
+      for (let n = first + 1; bg !== null && n <= last; n++) {
+        if ((blockBackground(view.state.doc.line(n).text)?.name ?? "none") !== bg) bg = null;
+      }
       for (const [name, label, color] of BLOCK_BACKGROUNDS) {
         const b = document.createElement("button");
         b.type = "button"; b.title = label; b.dataset.background = name;
@@ -465,7 +499,7 @@ export const blockHandle = ViewPlugin.fromClass(
         b.addEventListener("click", () => {
           if (!isCurrent()) return;
           this.closeMenu();
-          setBlockBackground(view, lineNo, name);
+          setBlockBackground(view, first, name, last);
           view.focus();
         });
         colors.appendChild(b);
@@ -473,6 +507,7 @@ export const blockHandle = ViewPlugin.fromClass(
       m.appendChild(colors);
       view.dom.appendChild(m);
       this.menu = m;
+      this.menuLine = lineNo;
       this.handle.setAttribute("aria-expanded", "true");
       view.dispatch({effects: showBlockSelection.of([first, last])});
       const hr = this.handle.getBoundingClientRect();
@@ -485,6 +520,8 @@ export const blockHandle = ViewPlugin.fromClass(
           onClose: () => {
             if (this.menu === m) {
               this.menu = null;
+              this.menuLine = null;
+              this.rangeAnchor = null;
               this.clearSelectionMark();
             }
             m.remove();
@@ -513,6 +550,7 @@ export const blockHandle = ViewPlugin.fromClass(
       const menu = this.menu;
       if (!menu) return;
       this.menu = null;
+      this.menuLine = null;
       menu.inert = true;
       this.handle.setAttribute("aria-expanded", "false");
       if (clearMark) this.clearSelectionMark();
@@ -524,6 +562,7 @@ export const blockHandle = ViewPlugin.fromClass(
     update(u) {
       // 文字が変わったら、行の位置がずれるので、いったん隠す(次にマウスが動いたら、また出る)
       if (u.docChanged || (u.selectionSet && !u.startState.selection.eq(u.state.selection))) {
+        this.rangeAnchor = null;
         this.selectionMark = Decoration.none;
         this.closeMenu(false);
         if (u.docChanged) this.hide();

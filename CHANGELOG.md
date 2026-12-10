@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.21.0
+
+- Click a block handle, then Shift-click another handle to select the range in either direction. The regular block menu opens at the last handle.
+- Change the selected blocks' type or background color together. Each change can be undone with one Ctrl+Z.
+
 ## 0.20.1
 
 - Keep the open state and positions of notes whose folder is unavailable at startup. Restore them automatically when the folder becomes accessible again.
