@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.21.1
+
+- Keep the inline block menu open when navigating its controls with Shift+Tab.
+- Clear the block range anchor if the floating menu fails to open.
+
 ## 0.21.0
 
 - Click a block handle, then Shift-click another handle to select the range in either direction. The regular block menu opens at the last handle.

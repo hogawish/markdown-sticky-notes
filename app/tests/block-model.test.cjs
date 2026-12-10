@@ -36,6 +36,64 @@ test('the handle converts all selected lines in one undo without changing fenced
   assert(undo(view));
   assert.equal(view.state.doc.toString(), doc);
 });
+test('Shift in an inline menu keeps it open and a failed floating menu forgets its range anchor', async () => {
+  const [{blockHandle}, {EditorState}, {editorMenuPanel}] = await Promise.all([
+    import('../src/blocks.js'), import('@codemirror/state'), import('../src/note-panel.js'),
+  ]);
+  const element = () => ({
+    children: [], dataset: {}, style: {}, classList: {add() {}}, offsetHeight: 20,
+    append(...children) { this.children.push(...children); },
+    appendChild(child) { this.append(child); },
+    contains(child) { return this.children.includes(child); },
+    addEventListener() {}, setAttribute() {}, remove() {},
+    getBoundingClientRect() { return {top: 0, bottom: 20, left: 0, height: 100}; },
+  });
+  const previousDocument = globalThis.document;
+  const previousWindow = globalThis.window;
+  globalThis.document = {...element(), createElement: element};
+  globalThis.window = element();
+  const doc = 'alpha\nbeta\ngamma';
+  try {
+    let state = EditorState.create({doc});
+    const view = {
+      dom: element(), scrollDOM: element(), hasFocus: true,
+      get state() { return state; },
+      dispatch(spec) { state = state.update(spec).state; },
+    };
+    const handle = blockHandle.create(view);
+    handle.line = 1;
+    handle.clickHandle(false, true);
+    const inline = handle.menu;
+    assert.ok(inline);
+    const button = inline.children[1];
+    handle.onKey({key: 'Shift', target: button});
+    handle.onKey({key: 'Tab', shiftKey: true, target: button});
+    assert.equal(handle.menu, inline);
+    handle.onKey({key: 'Shift', target: view.dom});
+    assert.equal(handle.menu, null);
+    assert.equal(handle.rangeAnchor, 1);
+
+    const failingPanel = {open: async () => undefined, isOpen: () => false};
+    state = EditorState.create({doc, extensions: editorMenuPanel.of(failingPanel)});
+    const floatingHandle = blockHandle.create(view);
+    floatingHandle.line = 1;
+    floatingHandle.clickHandle(false, true);
+    await Promise.resolve();
+    assert.equal(floatingHandle.menu, null);
+    assert.equal(floatingHandle.rangeAnchor, null);
+    floatingHandle.line = 3;
+    floatingHandle.clickHandle(true, true);
+    const {from, to} = state.selection.main;
+    assert.equal(state.sliceDoc(from, to), 'gamma');
+    await Promise.resolve();
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});
+
 test('block type is read from the line prefix', async () => {
   const {blockTypeOf} = await model;
   assert.equal(blockTypeOf('plain'), 'text');
