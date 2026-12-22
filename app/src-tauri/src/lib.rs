@@ -2495,6 +2495,7 @@ pub fn run() {
             let label = window.label().to_string();
             if matches!(event, WindowEvent::Destroyed) {
                 marking_escape::release(label.strip_prefix("panel-").unwrap_or(&label), None);
+                note_panel::forget_press(label.strip_prefix("panel-").unwrap_or(&label), None);
             }
             if let Some(note_label) = label.strip_prefix("panel-") {
                 if let WindowEvent::CloseRequested { api, .. } = event {
@@ -2541,7 +2542,10 @@ pub fn run() {
                     mark_dirty(&st);
                 }
                 WindowEvent::Resized(size) => note_size::resized(window, &st, path, *size),
-                WindowEvent::ScaleFactorChanged { .. } => note_size::schedule(window),
+                WindowEvent::ScaleFactorChanged { .. } => {
+                    note_panel::cancel_display_gesture(app);
+                    note_size::schedule(window);
+                }
                 _ => {}
             }
         })
@@ -2718,6 +2722,7 @@ pub fn run() {
             set_pin,
             close_note,
             note_panel::show_note_panel,
+            note_panel::sync_note_display,
             note_panel::hide_note_panel,
             note_panel::note_panel_has_focus,
             note_panel::track_marking_pointer,

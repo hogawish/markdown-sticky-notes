@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.21.2
+
+- Recalculate note menu positions using the current Windows client coordinates, including after a display change.
+- Refresh WebView2 position information when the display layout settles. Use the note's right-click menu to manually resynchronize the display position without relocating the note.
+
 ## 0.21.1
 
 - Keep the inline block menu open when navigating its controls with Shift+Tab.
