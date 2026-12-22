@@ -80,10 +80,27 @@ struct Press {
     serial: u32,
     anchor: (i32, i32),
 }
-static PRESS: Mutex<Option<Press>> = Mutex::new(None);
+struct PressState {
+    generation: u64,
+    active: Option<Press>,
+}
+static PRESS: Mutex<PressState> = Mutex::new(PressState { generation: 0, active: None });
+
+impl PressState {
+    fn register(&mut self, generation: u64, press: Press) -> bool {
+        if self.generation != generation { return false; }
+        self.active = Some(press);
+        true
+    }
+
+    fn invalidate(&mut self) -> Option<Press> {
+        self.generation = self.generation.wrapping_add(1);
+        self.active.take()
+    }
+}
 
 fn press_anchor(hwnd: usize, serial: u32) -> Option<(i32, i32)> {
-    PRESS.lock().unwrap().as_ref().filter(|press| press.hwnd == hwnd && press.serial == serial).map(|press| press.anchor)
+    PRESS.lock().unwrap().active.as_ref().filter(|press| press.hwnd == hwnd && press.serial == serial).map(|press| press.anchor)
 }
 
 fn valid_press((x, y): (i32, i32), rect: follow::Rect) -> bool {
@@ -92,13 +109,13 @@ fn valid_press((x, y): (i32, i32), rect: follow::Rect) -> bool {
 
 pub(super) fn forget_press(owner: &str, serial: Option<u32>) {
     let mut press = PRESS.lock().unwrap();
-    if press.as_ref().is_some_and(|press| press.owner == owner && serial.is_none_or(|serial| press.serial == serial)) {
-        press.take();
+    if press.active.as_ref().is_some_and(|press| press.owner == owner && serial.is_none_or(|serial| press.serial == serial)) {
+        press.active.take();
     }
 }
 
 pub(super) fn cancel_display_gesture(app: &AppHandle) {
-    let press = PRESS.lock().unwrap().take();
+    let press = PRESS.lock().unwrap().invalidate();
     if let Some(press) = press {
         let _ = app.emit_to(&press.owner, "sticky-marking-cancelled", press.serial);
     }
@@ -174,6 +191,7 @@ pub(super) async fn track_marking_pointer(
     if !marking_escape::in_scope(&scope) || marking_escape::cancelled(hwnd, serial) {
         return Ok(Some(MarkingPointerEnd::Cancelled));
     }
+    let generation = PRESS.lock().unwrap().generation;
     if note_displays::is_settling(window.app_handle()) { return Ok(Some(MarkingPointerEnd::Cancelled)); }
     let scale = source_pixels(&window, pixel_ratio)?;
     let estimated = screen_anchor(&window, x, y, scale)?;
@@ -187,7 +205,10 @@ pub(super) async fn track_marking_pointer(
             let _ = notify_position(&window);
             return Ok(Some(MarkingPointerEnd::Cancelled));
         }
-        *PRESS.lock().unwrap() = Some(Press { hwnd, owner: window.label().to_owned(), serial, anchor: estimated });
+        let press = Press { hwnd, owner: window.label().to_owned(), serial, anchor: estimated };
+        if !PRESS.lock().unwrap().register(generation, press) {
+            return Ok(Some(MarkingPointerEnd::Cancelled));
+        }
         estimated
     };
     if note_displays::is_settling(window.app_handle()) {
@@ -313,6 +334,18 @@ mod tests {
         assert!(!valid_press((100, 200), note));
         assert!(valid_press((-750, 180), note));
         assert!(!valid_press((-500, 180), note));
+    }
+
+    #[test]
+    fn display_change_prevents_registration_using_old_coordinates() {
+        let mut state = PressState { generation: 0, active: None };
+        let press = || Press { hwnd: 1, owner: "note-test".into(), serial: 1, anchor: (100, 200) };
+        let generation = state.generation;
+        assert!(state.invalidate().is_none());
+        assert!(!state.register(generation, press()));
+        assert!(state.register(state.generation, press()));
+        assert!(state.invalidate().is_some());
+        assert!(state.active.is_none());
     }
 }
 
