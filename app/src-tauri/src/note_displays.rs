@@ -47,6 +47,12 @@ struct State {
 #[derive(Default)]
 pub(super) struct Recovery(Mutex<State>);
 
+pub(super) fn is_settling(app: &AppHandle) -> bool {
+    let recovery = app.state::<Recovery>();
+    let state = recovery.0.lock().unwrap();
+    state.pending.is_some() || state.applying || state.metrics.is_some_and(|metrics| metrics != display_metrics())
+}
+
 fn display_metrics() -> [i32; 5] {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetSystemMetrics, SM_CMONITORS, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
@@ -64,6 +70,7 @@ pub(super) fn ignore_move(window: &tauri::Window, path: &str, point: PhysicalPos
     if state.pending.is_none() && state.metrics.is_some_and(|old| old != display_metrics()) {
         // Windows can move notes before the next display polling tick.
         state.pending = Some((Vec::new(), Instant::now()));
+        note_panel::cancel_display_gesture(app);
     }
     let settling = state.pending.is_some();
     let continuing_drag = state.manual.contains(path);
@@ -312,6 +319,13 @@ fn apply(app: &AppHandle, old: &Stable, screens: &[Screen], history: &mut Vec<Re
     });
     drop(cfg);
     if changed { mark_dirty(&st); }
+    for window in app.webview_windows().values() {
+        if window.label().starts_with("note-") || window.label().starts_with("panel-") || note_shelf::is_shelf(window.label()) {
+            if let Err(error) = note_panel::notify_position(window) {
+                eprintln!("Could not synchronize display position: {error}");
+            }
+        }
+    }
     for (window, _) in live.values() { let _ = window.emit("sticky-display-layout", ()); }
 
     history.retain(|layout| layout.screens != old.screens && layout.screens != screens);
@@ -346,6 +360,7 @@ pub(super) fn observe(app: &AppHandle, st: &AppState) -> bool {
         if state.stable.is_some() && !state.applying {
             // Display switching can briefly report no monitors. Keep the last
             // geometry until the next usable layout has settled.
+            if state.pending.is_none() { note_panel::cancel_display_gesture(app); }
             state.pending = Some((Vec::new(), now));
         }
         return state.pending.is_some() || state.applying;
@@ -376,6 +391,7 @@ pub(super) fn observe(app: &AppHandle, st: &AppState) -> bool {
             }
             _ => {
                 state.pending = Some((screens, now));
+                note_panel::cancel_display_gesture(app);
                 return true;
             }
         }

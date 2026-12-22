@@ -944,6 +944,13 @@ $("reset-note-position").addEventListener("click", async () => {
   }
   catch (error) { setStatus("位置を戻せません: " + error); }
 });
+$("sync-note-display").addEventListener("click", async () => {
+  await panel.close(arrangeMenu);
+  try {
+    await invoke("sync_note_display");
+    ed.view.requestMeasure();
+  } catch (error) { setStatus("表示位置を再同期できません: " + error); }
+});
 $("layer-order-open").addEventListener("click", async()=>{
   panel.close(arrangeMenu);
   try { await invoke("open_layer_order"); } catch(e) {setStatus(String(e));}
