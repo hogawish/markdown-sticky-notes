@@ -10,7 +10,7 @@ import { autocompletion } from "@codemirror/autocomplete";
 import { tags as t } from "@lezer/highlight";
 import { livePreview, liveCompartment, livePreviewFlag } from "./live-preview.js";
 import { editorMenuPanel } from "./note-panel.js";
-import { blockHandle, moveBlockBy, indentBlockBy, insertFirstChild, setBlockType } from "./blocks.js";
+import { blockHandle, blockTransfer, moveBlockBy, indentBlockBy, insertFirstChild, setBlockType } from "./blocks.js";
 import { foldExtensions, foldedTexts, refold, foldChanged } from "./folding.js";
 import { branchGuide } from "./branch-guide.js";
 import { blockBackgrounds, blockBackground } from "./block-background.js";
@@ -437,7 +437,7 @@ export function createReadOnlyPreview(parent, doc, label, imageAttachments, sour
   });
 }
 
-export function createEditor(parent, { onChange, onFolds, placeholderText, onLinkError, floatingPanel, imageAttachments = [] }) {
+export function createEditor(parent, { onChange, onFolds, placeholderText, onLinkError, floatingPanel, onBlockTransfer, imageAttachments = [] }) {
   let silent = false;
   const view = new EditorView({
     parent,
@@ -475,6 +475,7 @@ export function createEditor(parent, { onChange, onFolds, placeholderText, onLin
         placeholder(placeholderText || ""),
         liveCompartment.of(livePreviewFlag.of(true)),
         editorMenuPanel.of(floatingPanel),
+        blockTransfer.of(onBlockTransfer),
         blockHandle,
         branchGuide,
         linkUI,

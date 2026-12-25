@@ -43,6 +43,7 @@ mod note_placement;
 mod placement_feedback;
 mod note_shelf;
 mod note_panel;
+mod note_recovery;
 mod screenshot;
 mod marking_escape;
 mod note_size;
@@ -51,6 +52,7 @@ mod folder_move;
 mod folder_identity;
 mod folder_merge;
 mod note_links;
+mod block_transfer;
 mod tab_context;
 mod tab_create;
 
@@ -580,6 +582,7 @@ fn open_window_with(
         .build()
         .map_err(|e| e.to_string())?;
 
+    note_recovery::watch_failures(&w, &st.cfg_path);
     // 外から位置の指示があれば、それを使う。無ければ、保存した位置・大きさを戻す
     // (画面の外なら、右上から少しずつずらして置く)
     let requested = req.is_some_and(|r| !r.placement.is_keep());
@@ -882,6 +885,11 @@ fn run_cli(app: &AppHandle, args: &[String], cwd: &str) -> bool {
                         exec_open(&app, cwd, path, placement.clone(), *pin, *create, *focus)
                     }
                     cli::Command::Close { path, .. } => exec_close(&app, cwd, path),
+                    cli::Command::Transfer { path, destination, first, last, move_blocks, revision, .. } => {
+                        let source = resolve_from(cwd, path);
+                        let target = destination.as_ref().map(|p| resolve_from(cwd, p).to_string_lossy().into_owned());
+                        block_transfer::transfer(&app, &source.to_string_lossy(), target.as_deref(), *first, *last, *move_blocks, revision.as_deref(), false)
+                    }
                 };
                 write_result(cwd, cmd.result(), res);
             });
@@ -2695,6 +2703,7 @@ pub fn run() {
             note_links::note_link,
             note_reference,
             note_links::open_note_link,
+            block_transfer::transfer_blocks, block_transfer::block_transfer_ready,
             open_folder,
             open_list,
             open_shortcuts,
@@ -2745,6 +2754,7 @@ pub fn run() {
             note_parent::detach_layer_members,
             note_parent::open_layer_order, note_parent::get_layer_order, note_parent::set_layer_order,
             close_from_list,
+            note_recovery::reload_note_from_list,
             trash_note,
             trash_from_list,
             note_trash::list_trash, note_trash::change_trash,

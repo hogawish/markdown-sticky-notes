@@ -32,6 +32,26 @@ let archiveTimer;
 let contextFolderId=null;
 let contextNotePath=null;
 let contextResetNotes=[];
+let noteToReload;
+const reloadDialog = $("reload-note-dialog");
+$("list-reload-note").addEventListener("click", () => {
+  const note = cachedNotes.find(note => note.path === contextNotePath && note.open);
+  $("note-context-menu").hidePopover();
+  if (!note) return;
+  noteToReload = note.path;
+  $("reload-note-name").textContent = note.title;
+  reloadDialog.returnValue = "cancel";
+  reloadDialog.showModal();
+});
+reloadDialog.addEventListener("close", async () => {
+  const path = noteToReload;
+  noteToReload = undefined;
+  if (reloadDialog.returnValue !== "reload" || !path) return;
+  try {
+    await invoke("reload_note_from_list", {path});
+    showError("");
+  } catch (error) { showError("再読み込みできません: " + error); }
+});
 $("list-reset-note-position").addEventListener("click", async () => {
   const notes = contextResetNotes;
   $("note-context-menu").hidePopover();
@@ -154,6 +174,7 @@ function renderNotes() {
       const reset = $("list-reset-note-position");
       reset.textContent = contextResetNotes.length > 1 ? "選択した付箋の位置をリセット" : "位置をリセット";
       reset.disabled = bulkRunning;
+      $("list-reload-note").hidden = !n.open;
       const menu=$('note-context-menu');menu.showPopover();
       menu.style.left=Math.max(4,Math.min(event.clientX,innerWidth-menu.offsetWidth-4))+'px';
       menu.style.top=Math.max(4,Math.min(event.clientY,innerHeight-menu.offsetHeight-4))+'px';
@@ -839,7 +860,7 @@ settingsDialog.querySelector(".settings-header form").addEventListener("submit",
   event.preventDefault();
   dismissSettings();
 });
-for (const id of ["bulk-trash-dialog", "bulk-clear-links-dialog", "discard-tags-dialog"]) {
+for (const id of ["bulk-trash-dialog", "bulk-clear-links-dialog", "discard-tags-dialog", "reload-note-dialog"]) {
   const dialog = $(id);
   dismissDialogOnOutsideClick(dialog, () => dialog.close("cancel"));
 }

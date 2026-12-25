@@ -68,12 +68,21 @@ pub enum Command {
         path: String,
         result: Option<String>,
     },
+    Transfer {
+        path: String,
+        destination: Option<String>,
+        first: usize,
+        last: usize,
+        move_blocks: bool,
+        revision: Option<String>,
+        result: Option<String>,
+    },
 }
 
 impl Command {
     pub fn result(&self) -> Option<&str> {
         match self {
-            Command::Open { result, .. } | Command::Close { result, .. } => result.as_deref(),
+            Command::Open { result, .. } | Command::Close { result, .. } | Command::Transfer { result, .. } => result.as_deref(),
         }
     }
 }
@@ -124,6 +133,7 @@ fn parse_anchor(s: &str) -> Option<Anchor> {
 /// - `Err(..)`: `open` / `close` だが、引数が正しくない
 pub fn parse(args: &[String]) -> Result<Option<Command>, CliError> {
     let Some(name) = args.first().map(String::as_str) else { return Ok(None) };
+    if name == "transfer" { return parse_transfer(args).map(Some); }
     if name != "open" && name != "close" {
         return Ok(None);
     }
@@ -251,6 +261,62 @@ pub fn parse(args: &[String]) -> Result<Option<Command>, CliError> {
         focus,
         result,
     }))
+}
+
+fn parse_transfer(args: &[String]) -> Result<Command, CliError> {
+    let result = scan_result(args);
+    let fail = |message: &str| CliError { message: message.into(), result: result.clone() };
+    let path = args.get(1).filter(|s| !s.starts_with("--")).cloned().ok_or_else(|| fail("元の付箋のパスを指定してください"))?;
+    let mut lines = None;
+    let mut destination = None;
+    let mut new = false;
+    let mut move_blocks = None;
+    let mut revision = None;
+    let mut used = std::collections::HashSet::new();
+    let mut it = args[2..].iter();
+    while let Some(arg) = it.next() {
+        let (key, inline) = split_opt(arg);
+        if !used.insert(key.to_owned()) { return Err(fail("同じオプションを複数回指定できません")); }
+        match key {
+            "--lines" | "--to" | "--result" | "--revision" => {
+                let value = inline.or_else(|| it.next().map(String::as_str)).filter(|v| !v.is_empty() && !v.starts_with("--"))
+                    .ok_or_else(|| fail("オプションに値が必要です"))?;
+                match key {
+                    "--lines" => {
+                        let (first, last) = value.split_once(':').unwrap_or((value, value));
+                        let first = first.parse::<usize>().map_err(|_| fail("本文の行範囲は 1:3 の形式で指定してください"))?;
+                        let last = last.parse::<usize>().map_err(|_| fail("本文の行範囲は 1:3 の形式で指定してください"))?;
+                        if first == 0 || first > last { return Err(fail("本文の行範囲を確認してください")); }
+                        lines = Some((first, last));
+                    }
+                    "--to" => destination = Some(value.to_owned()),
+                    "--revision" => {
+                        if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(fail("--revision はSHA-256を指定してください")); }
+                        revision = Some(value.to_ascii_lowercase());
+                    }
+                    _ => {}
+                }
+            }
+            "--new" if inline.is_none() => new = true,
+            "--move" | "--copy" if inline.is_none() && move_blocks.is_none() => move_blocks = Some(key == "--move"),
+            _ => return Err(fail("transfer の引数を確認してください")),
+        }
+    }
+    if new == destination.is_some() { return Err(fail("--new または --to を1つ指定してください")); }
+    let (first, last) = lines.ok_or_else(|| fail("--lines を指定してください"))?;
+    let move_blocks = move_blocks.ok_or_else(|| fail("--move または --copy を指定してください"))?;
+    Ok(Command::Transfer { path, destination, first, last, move_blocks, revision, result })
+}
+
+#[cfg(test)]
+#[test]
+fn transfer_cli_requires_explicit_action_and_destination() {
+    let parse_args = |text: &str| parse(&text.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
+    assert!(matches!(parse_args("transfer origin.md --lines 2:4 --to target.md --move"), Ok(Some(Command::Transfer {first: 2, last: 4, move_blocks: true, ..}))));
+    assert!(matches!(parse_args("transfer origin.md --lines 3 --new --copy"), Ok(Some(Command::Transfer {first: 3, last: 3, destination: None, move_blocks: false, ..}))));
+    assert!(parse_args("transfer origin.md --lines 0 --new --copy").is_err());
+    assert!(parse_args("transfer origin.md --lines 2 --new --to target.md --move").is_err());
+    assert!(parse_args("transfer origin.md --lines 2 --new").is_err());
 }
 
 /// 物理pxの長方形。

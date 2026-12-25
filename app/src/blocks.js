@@ -1,7 +1,7 @@
 // ブロックの操作。各行を「ブロック」として扱い、行の左に出るつまみ(⋮⋮)から、
 // 種類を切り替えたり(クリック)、ドラッグで動かしたりする。
 // 中身は、行頭の記号の付け替えと、行の並べ替え・字下げの付け替えだけで、保存される内容は、Markdownのまま。
-import { StateEffect } from "@codemirror/state";
+import { Facet, StateEffect } from "@codemirror/state";
 import { Decoration, ViewPlugin } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { isolateHistory } from "@codemirror/commands";
@@ -34,6 +34,7 @@ const DRAG_START_PX = 4;   // これだけ動いたら、クリックではな�
 const CHILD_OFFSET_PX = 28; // 行の文字の始まりより、これだけ右へ落とすと、「子」にする
 const showBlockSelection = StateEffect.define();
 const selectedBlockLine = Decoration.line({class: "cm-block-selected"});
+export const blockTransfer = Facet.define({combine: handlers => handlers[0]});
 
 export function insertFirstChild(view) {
   const { state } = view;
@@ -509,6 +510,31 @@ export const blockHandle = ViewPlugin.fromClass(
         colors.appendChild(b);
       }
       m.appendChild(colors);
+      const transfer = view.state.facet(blockTransfer);
+      if (transfer) {
+        const actions = document.createElement("div");
+        actions.className = "cm-block-transfer";
+        for (const [move, label, icon] of [[true, "別の付箋に切り出す…", "✂"], [false, "別の付箋にコピー…", "⧉"]]) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.dataset.transfer = move ? "move" : "copy";
+          b.setAttribute("role", "menuitem");
+          const i = document.createElement("span");
+          i.className = "ic";
+          i.textContent = icon;
+          b.append(i, document.createTextNode(label));
+          b.addEventListener("mousedown", event => event.preventDefault());
+          b.addEventListener("click", () => {
+            if (!isCurrent()) return;
+            const anchor = this.handle.getBoundingClientRect();
+            this.rangeAnchor = null;
+            this.closeMenu();
+            transfer({first, last, move, anchor: {x: anchor.left, y: anchor.bottom}, body: view.state.doc.toString()});
+          });
+          actions.appendChild(b);
+        }
+        m.appendChild(actions);
+      }
       view.dom.appendChild(m);
       this.menu = m;
       this.menuLine = lineNo;

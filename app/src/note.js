@@ -459,6 +459,7 @@ async function pasteNoteImage(insert) {
 }
 const ed = createEditor($("editor"), {
   floatingPanel: panel,
+  onBlockTransfer: openBlockTransfer,
   onLinkError: setStatus,
   imageAttachments: noteImages({
     invoke,
@@ -678,6 +679,115 @@ async function save() {
   try { return await saving; }
   finally { saving = null; }
 }
+
+let transferChooser;
+const transferMenu = $("block-transfer-menu");
+const transferSearch = $("block-transfer-search");
+const transferTargets = $("block-transfer-targets");
+
+async function openBlockTransfer(request) {
+  if (!note || closing || conflict) return;
+  const chooser = { ...request, notes: [] };
+  transferChooser = chooser;
+  $("block-transfer-title").textContent = request.move ? "切り出し先" : "コピー先";
+  transferSearch.value = "";
+  transferTargets.replaceChildren();
+  const opened = panel.open(transferMenu, {
+    anchor: request.anchor, width: 300,
+    isCurrent: () => transferChooser === chooser,
+    onClose: () => { if (transferChooser === chooser) transferChooser = undefined; },
+  });
+  try {
+    const notes = await invoke("list_notes");
+    if (transferChooser !== chooser) return;
+    chooser.notes = notes.filter(item => !item.archived && !item.metadata_error && item.path !== note.path)
+      .sort((a, b) => b.updated - a.updated);
+    renderTransferTargets();
+    if (await opened && transferChooser === chooser) transferSearch.focus();
+  } catch (error) { setStatus("付箋の一覧を取得できません: " + error); }
+}
+
+function renderTransferTargets() {
+  if (!transferChooser) return;
+  const query = transferSearch.value.toLocaleLowerCase().trim();
+  const doc = transferTargets.ownerDocument;
+  const matches = transferChooser.notes.filter(item => (item.title + " " + item.folder_label).toLocaleLowerCase().includes(query));
+  transferTargets.replaceChildren(...matches.map(item => {
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.append(doc.createTextNode(item.title));
+    const folder = doc.createElement("small");
+    folder.textContent = item.folder_label;
+    button.append(folder);
+    button.addEventListener("click", () => void transferTo(item.path));
+    return button;
+  }));
+}
+
+transferSearch.addEventListener("input", renderTransferTargets);
+$("new-block-note").addEventListener("click", () => void transferTo(null));
+
+async function transferTo(destination) {
+  const chooser = transferChooser;
+  if (!chooser || closing || !note) return;
+  transferChooser = undefined;
+  await panel.close(transferMenu, {focusNote: true});
+  if (ed.getText() !== chooser.body) {
+    setStatus("本文が変更されました。ブロックを選び直してください");
+    return;
+  }
+  if (!(await save()) || ed.getText() !== chooser.body) return;
+  try {
+    const result = await invoke("transfer_blocks", {
+      destination, first: chooser.first, last: chooser.last, moveBlocks: chooser.move, baseMtime: note.mtime,
+    });
+    setStatus(result.warning || (result.moved ? "ブロックを切り出しました" : "ブロックをコピーしました"));
+  } catch (error) { setStatus("ブロックを移せません: " + error); }
+}
+
+// CLI and menu transfers share the same native transaction. Open editors
+// flush their drafts and pause input until the transaction releases them.
+let preparedTransfer;
+const noteWindow = window.__TAURI__.window.getCurrentWindow();
+noteWindow.listen("sticky-block-transfer-prepare", async ({payload: token}) => {
+  const ready = revision => invoke("block_transfer_ready", {token, revision});
+  if (!note || closing || conflict || panel.isOpen() || !$("title-input").hidden) {
+    await ready(null).catch(console.error);
+    return;
+  }
+  const prepared = {token, inert: document.body.inert};
+  preparedTransfer = prepared;
+  closing = true;
+  document.body.inert = true;
+  clearTimeout(timer);
+  try {
+    const saved = await save();
+    if (preparedTransfer === prepared) await ready(saved ? note.mtime : null);
+  } catch (error) {
+    if (preparedTransfer === prepared) releaseTransfer(token, null);
+    setStatus(String(error));
+  }
+}).catch(console.error);
+
+function releaseTransfer(token, update) {
+  if (preparedTransfer?.token !== token) return;
+  try {
+    if (update) {
+      const folds = ed.getFolds();
+      ed.setText(update.body);
+      ed.setFolds(folds);
+      note.mtime = update.revision;
+      dirty = false;
+      clearTimeout(timer);
+      renderTitle();
+    }
+  } finally {
+    document.body.inert = preparedTransfer.inert;
+    preparedTransfer = undefined;
+    closing = false;
+  }
+}
+noteWindow.listen("sticky-block-transfer-release", ({payload: [token, update]}) => releaseTransfer(token, update)).catch(console.error);
 
 // 他の人・Agentがファイルを書き換えたら取り込む。入力中のときは取り込まない(人間の入力を優先)。
 // ファイルが無くなったら、窓を閉じる。
