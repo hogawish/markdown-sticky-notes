@@ -34,14 +34,16 @@ let contextNotePath=null;
 let contextResetNotes=[];
 let noteToReload;
 const reloadDialog = $("reload-note-dialog");
-$("list-reload-note").addEventListener("click", () => {
-  const note = cachedNotes.find(note => note.path === contextNotePath && note.open);
-  $("note-context-menu").hidePopover();
-  if (!note) return;
+function confirmNoteReload(note) {
   noteToReload = note.path;
   $("reload-note-name").textContent = note.title;
   reloadDialog.returnValue = "cancel";
   reloadDialog.showModal();
+}
+$("list-reload-note").addEventListener("click", () => {
+  const note = cachedNotes.find(note => note.path === contextNotePath && note.open);
+  $("note-context-menu").hidePopover();
+  if (note) confirmNoteReload(note);
 });
 reloadDialog.addEventListener("close", async () => {
   const path = noteToReload;
@@ -219,6 +221,18 @@ function renderNotes() {
     });
     const details = document.createElement("div");
     details.className = "note-details";
+    if (n.renderer_failure) {
+      const recovery = document.createElement("button");
+      recovery.type = "button";
+      recovery.className = "note-recovery";
+      recovery.textContent = n.renderer_failure === "unresponsive" ? "応答なしを検知" : "描画の停止を検知";
+      recovery.title = "この付箋を再読み込み…";
+      recovery.addEventListener("click", event => {
+        event.stopPropagation();
+        confirmNoteReload(n);
+      });
+      details.append(recovery);
+    }
     const status = document.createElement("button");
     status.className = "edit-status status-chip";
     status.dataset.statusGroup = statusGroup(n.status);

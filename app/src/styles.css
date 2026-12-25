@@ -262,6 +262,7 @@ body.list .marking-assignments select { position: absolute; inset: 0; width: 100
 .preview-toggle { flex: none; padding: 1px 4px; font-size: 11px; color: #555; }
 .preview-toggle::after { content: " ▸"; }
 .preview-toggle[aria-expanded="true"]::after { content: " ▾"; }
+.note-recovery { flex: none; background: #fff0ce; color: #694100; border-radius: 4px; padding: 2px 6px; font-size: 11px; }
 .note-body-preview {
   grid-column: 2 / -1;
   margin: 0;

@@ -987,6 +987,7 @@ struct FolderInfo {
 
 #[derive(Serialize)]
 struct NoteInfo {
+    renderer_failure: Option<note_recovery::NoteFailure>,
     parent_target: Option<String>,
     group_id: String,
     group_title: String,
@@ -1127,6 +1128,7 @@ fn get_folders(state: State<'_, AppState>) -> FolderRegistrations {
 #[tauri::command]
 fn list_notes(app: AppHandle, state: State<'_, AppState>) -> Vec<NoteInfo> {
     let cfg = state.cfg.lock().unwrap().clone();
+    let renderer_failures = note_recovery::detected();
     let mut out = Vec::new();
     for f in &cfg.folders {
         if folder_identity::verify(Path::new(&f.path),&f.id).is_err(){continue;}
@@ -1165,11 +1167,14 @@ fn list_notes(app: AppHandle, state: State<'_, AppState>) -> Vec<NoteInfo> {
             let state = cfg.notes.get(&key);
             let (group_id,group_title)=note_parent::family(&cfg,&key);
             let parent_target=state.and_then(|n|n.parent_note.as_ref()).map(|_|group_title.clone());
+            let label = label_for(&key);
+            let open = app.get_webview_window(&label).is_some();
             out.push(NoteInfo {
                 parent_target,
                 group_id,
                 group_title,
-                open: app.get_webview_window(&label_for(&key)).is_some(),
+                open,
+                renderer_failure: if open { renderer_failures.get(&label).copied() } else { None },
                 window_target: state.and_then(|note| note.attachment.as_ref())
                     .map(|binding| binding.target.title.clone()),
                 tab_target: state.and_then(|note| note.tab_link.as_ref())
@@ -1461,6 +1466,7 @@ fn note_init(window: WebviewWindow, state: State<'_, AppState>) -> Result<NoteIn
     let p = checked(&state, &path)?;
     let data = load(&p)?;
     let pin = state.cfg.lock().unwrap().notes.get(&path).map(|n| n.pin).unwrap_or(false);
+    note_recovery::clear_failure(window.label());
     Ok(NoteInit { path, pin, data })
 }
 
@@ -2518,6 +2524,7 @@ pub fn run() {
             let app = window.app_handle();
             let st = app.state::<AppState>();
             if matches!(event, WindowEvent::Destroyed) {
+                note_recovery::clear_failure(&label);
                 attachments::forget_viewer_source(app, &label);
                 note_shelf::remove(app, &label);
                 note_size::remove(app, &label);

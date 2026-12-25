@@ -1,8 +1,33 @@
 use super::*;
+use std::sync::LazyLock;
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
 
 const MAX_LOG_BYTES: u64 = 64 * 1024;
 static LOG_WRITE: Mutex<()> = Mutex::new(());
+static DETECTED: LazyLock<Mutex<HashMap<String, NoteFailure>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum NoteFailure {
+    Unresponsive,
+    RendererExited,
+}
+
+fn note_failure(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> Option<NoteFailure> {
+    match kind {
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE => Some(NoteFailure::Unresponsive),
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => Some(NoteFailure::RendererExited),
+        _ => None,
+    }
+}
+
+pub(super) fn detected() -> HashMap<String, NoteFailure> {
+    DETECTED.lock().unwrap().clone()
+}
+
+pub(super) fn clear_failure(label: &str) {
+    DETECTED.lock().unwrap().remove(label);
+}
 
 fn failure_kind(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> &'static str {
     match kind {
@@ -33,6 +58,7 @@ fn log_failure(path: &Path, timestamp: &str, kind: &str) -> std::io::Result<()> 
 
 pub(super) fn watch_failures(window: &WebviewWindow, cfg_path: &Path) {
     let log = cfg_path.with_file_name("webview-failures.log");
+    let label = window.label().to_owned();
     if let Err(error) = window.with_webview(move |view| {
         let result = unsafe {
             view.controller().CoreWebView2().and_then(|core| {
@@ -40,6 +66,9 @@ pub(super) fn watch_failures(window: &WebviewWindow, cfg_path: &Path) {
                 let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
                     let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND_UNKNOWN_PROCESS_EXITED;
                     if let Some(args) = args { args.ProcessFailedKind(&mut kind)?; }
+                    if let Some(failure) = note_failure(kind) {
+                        DETECTED.lock().unwrap().insert(label.clone(), failure);
+                    }
                     let kind = failure_kind(kind);
                     let timestamp = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false);
                     let log = log.clone();
@@ -86,6 +115,14 @@ pub(super) async fn reload_note_from_list(window: WebviewWindow, state: State<'_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_main_frame_renderer_failures_mark_the_note() {
+        assert!(matches!(note_failure(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE), Some(NoteFailure::Unresponsive)));
+        assert!(matches!(note_failure(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED), Some(NoteFailure::RendererExited)));
+        assert!(note_failure(COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED).is_none());
+        assert!(note_failure(COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED).is_none());
+    }
 
     #[test]
     fn failure_log_contains_only_timestamp_and_kind_and_has_a_size_limit() {
