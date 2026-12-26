@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),asse
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'sticky-claude-test-')),script=path.join(root,'sticky_hook.mjs'),notes=path.join(root,'notes'),transcript=path.join(root,'synthetic.jsonl');
 fs.copyFileSync(path.join(__dirname,'sticky_hook.mjs'),script);fs.mkdirSync(notes);
 const session='synthetic-session',stateFile=path.join(root,'state',`state-${session}-reply.json`);
-function event(input){const r=spawnSync(process.execPath,[script,'--dry-run'],{input:JSON.stringify({session_id:session,...input}),encoding:'utf8',windowsHide:true,env:{...process.env,STICKY_NOTE_DIR:notes,CLAUDE_PROJECT_DIR:''}});assert.equal(r.status,0,r.stderr);const log=fs.existsSync(path.join(root,'hook.log'))?fs.readFileSync(path.join(root,'hook.log'),'utf8'):'';assert(!log.includes('"action":"error"'),log);}
+function event(input, args = []){const r=spawnSync(process.execPath,[script,'--dry-run',...args],{input:JSON.stringify({session_id:session,...input}),encoding:'utf8',windowsHide:true,env:{...process.env,STICKY_NOTE_DIR:notes,CLAUDE_PROJECT_DIR:''}});assert.equal(r.status,0,r.stderr);const log=fs.existsSync(path.join(root,'hook.log'))?fs.readFileSync(path.join(root,'hook.log'),'utf8'):'';assert(!log.includes('"action":"error"'),log);}
 function ask(id){event({hook_event_name:'PreToolUse',tool_name:'AskUserQuestion',tool_use_id:id,tool_input:{questions:[{question:'Synthetic question'}]}});return JSON.parse(fs.readFileSync(stateFile));}
 const first=ask('one');assert(fs.existsSync(first.note));
 assert.equal(ask('one').id,first.id,'duplicate begin retains episode');
@@ -27,3 +27,38 @@ event({hook_event_name:'Stop',last_assistant_message:'All finished.'});assert(!f
 event({hook_event_name:'Stop',last_assistant_message:'説明です。\n\n**これで進めていい？**'});const fourth=JSON.parse(fs.readFileSync(stateFile));assert.equal(fourth.sub,'stop');
 assert(fs.readFileSync(fourth.note,'utf8').includes('**これで進めていい？**'),'headline strips outer markdown once');
 console.log('PASS Claude matching/missing tool ID, peer retention, Stop retention, Human origin, archive and body retention, ask/Stop question triggers (isolated dry-run)');
+
+const linkA = 'claude://claude.ai/epitaxy/local_12345678-1234-1234-1234-123456789abc';
+const linkB = 'https://claude.ai/chat/87654321-4321-4321-4321-cba987654321';
+const replacement = 'claude://claude.ai/chat/abcdef12-1234-1234-1234-123456789abc';
+function register(id, link, expected = 0) {
+  const result = spawnSync(process.execPath, [script, '--set-link', id, link], { input: '', encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, expected, result.stderr);
+}
+function beginFor(id, args = []) {
+  event({session_id:id, hook_event_name:'PreToolUse', tool_name:'AskUserQuestion', tool_use_id:'link-test'}, args);
+  return JSON.parse(fs.readFileSync(path.join(root,'state',`state-${id}-reply.json`))).note;
+}
+register('chat-a', linkA);
+register('chat-b', linkB);
+register('../chat-a', replacement, 1);
+register('chat-a', 'claude://claude.ai.evil.test/chat/abcdef12-1234-1234-1234-123456789abc', 1);
+register('chat-a', 'file:///test.md', 1);
+assert(!fs.readFileSync(path.join(root, 'hook.log'), 'utf8').includes(linkA));
+const noteA = beginFor('chat-a', ['--link', linkB]);
+const noteB = beginFor('chat-b');
+const unregistered = beginFor('chat-no-link');
+const fallback = beginFor('chat-with-default', ['--link', linkB]);
+const body = file => fs.readFileSync(file,'utf8');
+assert(body(noteA).includes(`のチャット](${linkA})`));
+assert(!body(noteA).includes(linkB));
+assert(body(noteB).includes(`のチャット](${linkB})`));
+assert(!body(noteB).includes(linkA));
+assert(!body(unregistered).includes('のチャット]('));
+assert(body(fallback).includes(linkB));
+register('chat-a', replacement);
+event({session_id:'chat-a', hook_event_name:'PostToolUse', tool_name:'AskUserQuestion', tool_use_id:'link-test'});
+assert(body(noteA).includes(linkA) && body(noteA).includes('archived: true'));
+assert(body(beginFor('chat-a')).includes(replacement));
+assert(body(noteB).includes(linkB) && !body(noteB).includes(replacement));
+console.log('PASS Claude session link isolation, replacement, legacy fallback, invalid input and archive retention (isolated dry-run)');

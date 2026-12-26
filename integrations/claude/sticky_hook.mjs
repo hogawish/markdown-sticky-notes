@@ -23,7 +23,10 @@ const opt = (name, def) => { const i = argv.indexOf(name); return i >= 0 && argv
 const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || '';
 let proj = {};
 try { if (PROJECT_DIR) proj = JSON.parse(fs.readFileSync(path.join(PROJECT_DIR, '.claude', 'sticky-hook.json'), 'utf8')); } catch {}
-const LINK = opt('--link', proj.link || '');
+const DEFAULT_LINK = opt('--link', proj.link || '');
+const CLAUDE_UUID = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const CLAUDE_CHAT_URI = new RegExp(`^claude://claude\\.ai/chat/${CLAUDE_UUID}$`, 'i');
+const CLAUDE_LOCAL_URI = new RegExp(`^claude://claude\\.ai/epitaxy/local_${CLAUDE_UUID}$`);
 const WINDOW = opt('--window', proj.window || (PROJECT_DIR ? path.basename(PROJECT_DIR) : 'Claude窓口'));
 const OWNER = opt('--owner', proj.owner || 'Claude');
 const DRY = argv.includes('--dry-run'); // テスト用: app.exe を呼ばない
@@ -58,6 +61,54 @@ async function withLock(session, fn) {
 
 const statePath = (session, kind) => path.join(STATE_DIR, `state-${session}-${kind}.json`);
 const readState = (session, kind) => { try { return JSON.parse(fs.readFileSync(statePath(session, kind), 'utf8')); } catch { return null; } };
+
+function validSession(session) {
+  return typeof session === 'string' && session.length > 0 && session.length <= 128 && !/[^0-9A-Za-z-]/.test(session);
+}
+
+function validChatLink(link) {
+  if (typeof link !== 'string' || /[\s\u0000-\u001f\u007f<>\\]/.test(link)) return false;
+  if (/^claude:\/\//i.test(link)) {
+    // Match the Claude deep links accepted by the app's native opener.
+    return CLAUDE_CHAT_URI.test(link) || CLAUDE_LOCAL_URI.test(link);
+  }
+  try {
+    const url = new URL(link);
+    return link.startsWith('https://') && url.origin === 'https://claude.ai'
+      && !url.username && !url.password && url.pathname !== '/';
+  } catch { return false; }
+}
+
+function linkPath(session) {
+  // Case-insensitive file systems must still distinguish exact session IDs.
+  const key = crypto.createHash('sha256').update(session, 'utf8').digest('hex');
+  return path.join(STATE_DIR, `link-${key}.json`);
+}
+
+function sessionLink(session) {
+  try {
+    const { link } = JSON.parse(fs.readFileSync(linkPath(session), 'utf8'));
+    if (validChatLink(link)) return link;
+  } catch {}
+  return DEFAULT_LINK;
+}
+
+async function setSessionLink(session, link) {
+  if (!validSession(session) || !validChatLink(link)) {
+    throw new Error('セッションIDと、正式に取得した Claude のチャットリンクを指定してください');
+  }
+  fs.mkdirSync(STATE_DIR, { recursive: true });
+  await withLock(session, () => {
+    const file = linkPath(session);
+    const temp = `${file}.tmp-${crypto.randomUUID()}`;
+    try {
+      fs.writeFileSync(temp, JSON.stringify({ link }), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      fs.renameSync(temp, file);
+    } finally {
+      fs.rmSync(temp, { force: true });
+    }
+  });
+}
 
 // ---- app.exe CLI
 async function runCli(args, prefix) {
@@ -124,7 +175,12 @@ async function begin(session, kind, sub, headline, reason, toolUseId) {
     const lines = kind === 'cu'
       ? [`操作担当：${OWNER}`, `目的：${headline}`]
       : [`**${headline}**`, `待ち理由：${reason}`, `返答先：${OWNER}／${WINDOW}`];
-    if (LINK) lines.push(`[${WINDOW}のチャット](${LINK})`);
+    const link = sessionLink(session);
+    if (link) {
+      const label = oneLine(WINDOW).replace(/[\\[\]]/g, '\\$&');
+      const destination = String(link).replaceAll('(', '%28').replaceAll(')', '%29');
+      lines.push(`[${label}のチャット](${destination})`);
+    }
     const md = ['---', `id: ${id}`, `created: "${created}"`, `title: ${title}`, '---', ...lines, ''].join('\n');
     if (fs.existsSync(note)) throw new Error('note already exists');
     fs.writeFileSync(note, md, 'utf8');
@@ -171,14 +227,20 @@ async function end(session, kind, why, onlySubs) {
 
 // ---- event → action
 async function main() {
+  if (argv[0] === '--set-link') {
+    if (argv.length !== 3) throw new Error('使い方: node sticky_hook.mjs --set-link <session_id> <チャットリンク>');
+    await setSessionLink(argv[1], argv[2]);
+    process.stdout.write('セッションのチャットリンクを登録しました。\n');
+    return;
+  }
   fs.mkdirSync(STATE_DIR, { recursive: true });
   fs.mkdirSync(RECEIPT_DIR, { recursive: true });
   // 明示終了: node sticky_hook.mjs --end-session <session_id> [--kind reply|cu]
   const manual = opt('--end-session', '');
   if (manual) { await end(manual.replace(/[^0-9A-Za-z-]/g, ''), opt('--kind', 'reply'), 'manual', null); return; }
   const ev = await readStdin();
-  const session = String(ev.session_id || '').replace(/[^0-9A-Za-z-]/g, '');
-  if (!session) return;
+  const session = ev.session_id;
+  if (!validSession(session)) return;
   const name = ev.hook_event_name;
   const tool = ev.tool_name || '';
   const isCu = /^mcp__(computer-use|remote-devices)__/.test(tool);
@@ -242,4 +304,11 @@ async function main() {
   }
 }
 
-main().catch((e) => log({ action: 'error', error: String(e?.stack || e) }));
+main().catch((e) => {
+  if (argv[0] === '--set-link') {
+    process.stderr.write(`${e.message}\n`);
+    process.exitCode = 1;
+  } else {
+    log({ action: 'error', error: String(e?.stack || e) });
+  }
+});

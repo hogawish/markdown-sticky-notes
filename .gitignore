@@ -3,6 +3,7 @@ dist/
 target/
 app/src-tauri/gen/
 *.log
+/integrations/claude/state/
 .env
 .env.*
 !.env.example
