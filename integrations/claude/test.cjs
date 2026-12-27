@@ -62,3 +62,35 @@ assert(body(noteA).includes(linkA) && body(noteA).includes('archived: true'));
 assert(body(beginFor('chat-a')).includes(replacement));
 assert(body(noteB).includes(linkB) && !body(noteB).includes(replacement));
 console.log('PASS Claude session link isolation, replacement, legacy fallback, invalid input and archive retention (isolated dry-run)');
+
+const startLink = path.join(root, 'sticky-link-start.mjs');
+const registerLink = path.join(root, 'sticky-link-register.mjs');
+for (const file of [startLink, registerLink]) {
+  fs.copyFileSync(path.join(__dirname, path.basename(file)), file);
+}
+function linkCommand(file, args, input, env) {
+  return spawnSync(process.execPath, [file, ...args], {
+    input: input ? JSON.stringify(input) : '',
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, CLAUDE_SESSION_ID: undefined, ...env },
+  });
+}
+const startup = { hook_event_name: 'SessionStart', source: 'startup', session_id: 'auto-chat' };
+const desktop = { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' };
+const started = linkCommand(startLink, [], startup, desktop);
+assert.equal(started.status, 0, started.stderr);
+assert(JSON.parse(started.stdout).hookSpecificOutput.additionalContext.includes('sticky-link'));
+assert.equal(linkCommand(startLink, [], startup, { CLAUDE_CODE_ENTRYPOINT: 'cli' }).stdout, '');
+assert.equal(linkCommand(startLink, [], { ...startup, source: 'resume' }, desktop).stdout, '');
+assert.equal(linkCommand(registerLink, ['auto-chat', linkA], null, { CLAUDE_SESSION_ID: 'other-chat' }).status, 1);
+assert.equal(linkCommand(registerLink, ['unknown-chat', linkA]).status, 1);
+assert.equal(linkCommand(registerLink, ['auto-chat', linkA]).status, 0);
+assert.equal(linkCommand(registerLink, ['auto-chat', linkB]).status, 0);
+assert.equal(linkCommand(startLink, [], startup, desktop).stdout, '');
+assert(body(beginFor('auto-chat')).includes(`のチャット](${linkA})`));
+const autoConfig = linkCommand(path.join(__dirname, 'configure.cjs'), ['--auto-link-only']);
+const hooks = JSON.parse(autoConfig.stdout).hooks;
+assert.deepEqual(Object.keys(hooks), ['SessionStart']);
+assert.equal(path.basename(hooks.SessionStart[0].hooks[0].args[0]), 'sticky-link-start.mjs');
+console.log('PASS Claude Desktop auto-link opt-in, exact hook ID, and existing link retention');
