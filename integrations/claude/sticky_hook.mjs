@@ -181,7 +181,7 @@ async function begin(session, kind, sub, headline, reason, toolUseId) {
     const title = kind === 'cu' ? `Computer Use · ${OWNER}` : `判断待ち · ${WINDOW}`;
     const lines = kind === 'cu'
       ? [`操作担当：${OWNER}`, `目的：${headline}`]
-      : [`**${headline}**`, `待ち理由：${reason}`, `返答先：${OWNER}／${WINDOW}`];
+      : [`**${headline}**`, ...(reason ? [`待ち理由：${reason}`] : []), `返答先：${OWNER}／${WINDOW}`];
     const { link, title: linkTitle } = sessionLink(session);
     if (link) {
       const label = linkTitle.replace(/[\\[\]`*_<>~&]/g, char => String.fromCharCode(92) + char);
@@ -257,16 +257,17 @@ async function main() {
     case 'Notification': {
       const type = ev.notification_type || '';
       if (type && !/^(permission_prompt|elicitation_dialog|elicitation_url_dialog)$/.test(type)) return;
-      await begin(session, 'reply', 'permission', '許可の確認を待ってるよ', oneLine(ev.message) || type || '確認ダイアログ');
+      const headline = type === 'permission_prompt' ? '実行の許可待ち' : '入力待ち';
+      await begin(session, 'reply', 'permission', headline, oneLine(ev.message));
       break;
     }
     case 'PreToolUse': {
       if (tool === 'AskUserQuestion') {
         const q = ev.tool_input?.questions?.[0];
-        await begin(session, 'reply', 'ask', oneLine(q?.question) || '質問に答えてほしい', `${OWNER}からの質問に答えてくれたら進めるよ`, ev.tool_use_id);
+        await begin(session, 'reply', 'ask', oneLine(q?.question) || '質問への回答待ち', '', ev.tool_use_id);
       } else if (tool === 'mcp__ccd_turn__wrap_up' && (ev.tool_input?.blocked === true || oneLine(ev.tool_input?.ask))) {
         // 質問欄(ask)があれば、blocked の付け忘れに関係なく判断待ちとして出す
-        await begin(session, 'reply', 'wrapup', oneLine(ev.tool_input?.ask) || '判断を待ってるよ', oneLine(ev.tool_input?.recap, 100) || '返事をもらうまで止まってる');
+        await begin(session, 'reply', 'wrapup', oneLine(ev.tool_input?.ask) || '判断待ち', oneLine(ev.tool_input?.recap, 100));
       } else if (isCu) {
         await begin(session, 'cu', 'cu', 'Computer Useで画面を操作中', '');
       }
@@ -307,7 +308,7 @@ async function main() {
       const last = String(ev.last_assistant_message || '').trim();
       if (/[？?][\s」』）)\]*_`]*$/.test(last)) {
         const tail = oneLine(last.split(/\r?\n/).filter((l) => l.trim()).pop()).replace(/^[*_`#>\-\s]+|[*_`\s]+$/g, '');
-        await begin(session, 'reply', 'stop', tail || '質問に答えてほしい', `${OWNER}が返事を待ってるよ`);
+        await begin(session, 'reply', 'stop', tail || '質問への回答待ち', '');
       }
       break;
     }
