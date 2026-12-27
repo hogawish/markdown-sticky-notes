@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.21.3
+
+- Reload one open note from its right-click menu in the note list. Confirm first because unsaved input may be lost.
+- Mark notes whose WebView2 renderer stops responding or exits. Log only the time and type when WebView2 reports a process failure.
+
 ## 0.21.2
 
 - Recalculate note menu positions using the current Windows client coordinates, including after a display change.

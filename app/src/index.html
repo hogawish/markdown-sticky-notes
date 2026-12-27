@@ -29,6 +29,7 @@
   </div>
   <div id="note-context-menu" class="folder-context-menu" popover="auto" role="menu" aria-label="付箋">
     <button id="list-reset-note-position" type="button" role="menuitem">位置をリセット</button>
+    <button id="list-reload-note" type="button" role="menuitem">付箋を再読み込み…</button>
     <button id="list-copy-note-link" type="button" role="menuitem">🔗 付箋へのリンクをコピー</button>
   </div>
   <nav id="note-views" aria-label="付箋の表示">
@@ -67,6 +68,15 @@
   </section>
   <ul id="notes"></ul>
   <div id="empty" hidden></div>
+  <dialog id="reload-note-dialog" aria-labelledby="reload-note-title">
+    <h3 id="reload-note-title">付箋を再読み込み</h3>
+    <p id="reload-note-name"></p>
+    <p>保存済みの本文を開き直します。未保存の入力は失われる可能性があります。</p>
+    <form method="dialog">
+      <button value="cancel" autofocus>キャンセル</button>
+      <button value="reload">再読み込み</button>
+    </form>
+  </dialog>
   <dialog id="bulk-trash-dialog" aria-labelledby="bulk-trash-title">
     <h3 id="bulk-trash-title">ゴミ箱へ移動</h3>
     <p id="bulk-trash-summary"></p>

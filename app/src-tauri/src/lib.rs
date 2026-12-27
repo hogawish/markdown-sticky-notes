@@ -43,6 +43,7 @@ mod note_placement;
 mod placement_feedback;
 mod note_shelf;
 mod note_panel;
+mod note_recovery;
 mod screenshot;
 mod marking_escape;
 mod note_size;
@@ -580,6 +581,7 @@ fn open_window_with(
         .build()
         .map_err(|e| e.to_string())?;
 
+    note_recovery::watch_failures(&w, &st.cfg_path);
     // 外から位置の指示があれば、それを使う。無ければ、保存した位置・大きさを戻す
     // (画面の外なら、右上から少しずつずらして置く)
     let requested = req.is_some_and(|r| !r.placement.is_keep());
@@ -979,6 +981,7 @@ struct FolderInfo {
 
 #[derive(Serialize)]
 struct NoteInfo {
+    renderer_failure: Option<note_recovery::NoteFailure>,
     parent_target: Option<String>,
     group_id: String,
     group_title: String,
@@ -1119,6 +1122,7 @@ fn get_folders(state: State<'_, AppState>) -> FolderRegistrations {
 #[tauri::command]
 fn list_notes(app: AppHandle, state: State<'_, AppState>) -> Vec<NoteInfo> {
     let cfg = state.cfg.lock().unwrap().clone();
+    let renderer_failures = note_recovery::detected();
     let mut out = Vec::new();
     for f in &cfg.folders {
         if folder_identity::verify(Path::new(&f.path),&f.id).is_err(){continue;}
@@ -1157,11 +1161,14 @@ fn list_notes(app: AppHandle, state: State<'_, AppState>) -> Vec<NoteInfo> {
             let state = cfg.notes.get(&key);
             let (group_id,group_title)=note_parent::family(&cfg,&key);
             let parent_target=state.and_then(|n|n.parent_note.as_ref()).map(|_|group_title.clone());
+            let label = label_for(&key);
+            let open = app.get_webview_window(&label).is_some();
             out.push(NoteInfo {
                 parent_target,
                 group_id,
                 group_title,
-                open: app.get_webview_window(&label_for(&key)).is_some(),
+                open,
+                renderer_failure: if open { renderer_failures.get(&label).copied() } else { None },
                 window_target: state.and_then(|note| note.attachment.as_ref())
                     .map(|binding| binding.target.title.clone()),
                 tab_target: state.and_then(|note| note.tab_link.as_ref())
@@ -1453,6 +1460,7 @@ fn note_init(window: WebviewWindow, state: State<'_, AppState>) -> Result<NoteIn
     let p = checked(&state, &path)?;
     let data = load(&p)?;
     let pin = state.cfg.lock().unwrap().notes.get(&path).map(|n| n.pin).unwrap_or(false);
+    note_recovery::clear_failure(window.label());
     Ok(NoteInit { path, pin, data })
 }
 
@@ -2510,6 +2518,7 @@ pub fn run() {
             let app = window.app_handle();
             let st = app.state::<AppState>();
             if matches!(event, WindowEvent::Destroyed) {
+                note_recovery::clear_failure(&label);
                 attachments::forget_viewer_source(app, &label);
                 note_shelf::remove(app, &label);
                 note_size::remove(app, &label);
@@ -2745,6 +2754,7 @@ pub fn run() {
             note_parent::detach_layer_members,
             note_parent::open_layer_order, note_parent::get_layer_order, note_parent::set_layer_order,
             close_from_list,
+            note_recovery::reload_note_from_list,
             trash_note,
             trash_from_list,
             note_trash::list_trash, note_trash::change_trash,
