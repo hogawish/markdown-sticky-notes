@@ -32,6 +32,28 @@ let archiveTimer;
 let contextFolderId=null;
 let contextNotePath=null;
 let contextResetNotes=[];
+let noteToReload;
+const reloadDialog = $("reload-note-dialog");
+function confirmNoteReload(note) {
+  noteToReload = note.path;
+  $("reload-note-name").textContent = note.title;
+  reloadDialog.returnValue = "cancel";
+  reloadDialog.showModal();
+}
+$("list-reload-note").addEventListener("click", () => {
+  const note = cachedNotes.find(note => note.path === contextNotePath && note.open);
+  $("note-context-menu").hidePopover();
+  if (note) confirmNoteReload(note);
+});
+reloadDialog.addEventListener("close", async () => {
+  const path = noteToReload;
+  noteToReload = undefined;
+  if (reloadDialog.returnValue !== "reload" || !path) return;
+  try {
+    await invoke("reload_note_from_list", {path});
+    showError("");
+  } catch (error) { showError("再読み込みできません: " + error); }
+});
 $("list-reset-note-position").addEventListener("click", async () => {
   const notes = contextResetNotes;
   $("note-context-menu").hidePopover();
@@ -154,6 +176,7 @@ function renderNotes() {
       const reset = $("list-reset-note-position");
       reset.textContent = contextResetNotes.length > 1 ? "選択した付箋の位置をリセット" : "位置をリセット";
       reset.disabled = bulkRunning;
+      $("list-reload-note").hidden = !n.open;
       const menu=$('note-context-menu');menu.showPopover();
       menu.style.left=Math.max(4,Math.min(event.clientX,innerWidth-menu.offsetWidth-4))+'px';
       menu.style.top=Math.max(4,Math.min(event.clientY,innerHeight-menu.offsetHeight-4))+'px';
@@ -198,6 +221,18 @@ function renderNotes() {
     });
     const details = document.createElement("div");
     details.className = "note-details";
+    if (n.renderer_failure) {
+      const recovery = document.createElement("button");
+      recovery.type = "button";
+      recovery.className = "note-recovery";
+      recovery.textContent = n.renderer_failure === "unresponsive" ? "応答なしを検知" : "描画の停止を検知";
+      recovery.title = "この付箋を再読み込み…";
+      recovery.addEventListener("click", event => {
+        event.stopPropagation();
+        confirmNoteReload(n);
+      });
+      details.append(recovery);
+    }
     const status = document.createElement("button");
     status.className = "edit-status status-chip";
     status.dataset.statusGroup = statusGroup(n.status);
@@ -839,7 +874,7 @@ settingsDialog.querySelector(".settings-header form").addEventListener("submit",
   event.preventDefault();
   dismissSettings();
 });
-for (const id of ["bulk-trash-dialog", "bulk-clear-links-dialog", "discard-tags-dialog"]) {
+for (const id of ["bulk-trash-dialog", "bulk-clear-links-dialog", "discard-tags-dialog", "reload-note-dialog"]) {
   const dialog = $(id);
   dismissDialogOnOutsideClick(dialog, () => dialog.close("cancel"));
 }

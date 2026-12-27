@@ -262,6 +262,7 @@ body.list .marking-assignments select { position: absolute; inset: 0; width: 100
 .preview-toggle { flex: none; padding: 1px 4px; font-size: 11px; color: #555; }
 .preview-toggle::after { content: " ▸"; }
 .preview-toggle[aria-expanded="true"]::after { content: " ▾"; }
+.note-recovery { flex: none; background: #fff0ce; color: #694100; border-radius: 4px; padding: 2px 6px; font-size: 11px; }
 .note-body-preview {
   grid-column: 2 / -1;
   margin: 0;
@@ -288,6 +289,7 @@ body.list .marking-assignments select { position: absolute; inset: 0; width: 100
 .chip .open-folder:disabled { opacity: .35; cursor: default; }
 .folder-context-menu { position:fixed; inset:auto; margin:0; padding:5px; border:1px solid #bbb; border-radius:6px; background:#fff; color:#222; box-shadow:0 3px 12px #0002; }
 .folder-context-menu button { display:block; width:100%; padding:5px 9px; text-align:left; color:inherit; }
+.folder-context-menu button[hidden] { display:none; }
 .archive-action { background: #eee; padding: 3px 6px; }
 .move-action { max-width: 100px; font-size: 11px; border: 1px solid #ccc; border-radius: 4px; padding: 2px; }
 @media (max-width: 600px) { #notes li .fo { display: none; } #notes li { grid-template-columns: 14px 1fr auto auto auto; } }
