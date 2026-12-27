@@ -6,6 +6,8 @@ const session='synthetic-session',stateFile=path.join(root,'state',`state-${sess
 function event(input, args = []){const r=spawnSync(process.execPath,[script,'--dry-run',...args],{input:JSON.stringify({session_id:session,...input}),encoding:'utf8',windowsHide:true,env:{...process.env,STICKY_NOTE_DIR:notes,CLAUDE_PROJECT_DIR:''}});assert.equal(r.status,0,r.stderr);const log=fs.existsSync(path.join(root,'hook.log'))?fs.readFileSync(path.join(root,'hook.log'),'utf8'):'';assert(!log.includes('"action":"error"'),log);}
 function ask(id){event({hook_event_name:'PreToolUse',tool_name:'AskUserQuestion',tool_use_id:id,tool_input:{questions:[{question:'Synthetic question'}]}});return JSON.parse(fs.readFileSync(stateFile));}
 const first=ask('one');assert(fs.existsSync(first.note));
+assert(fs.readFileSync(first.note, 'utf8').includes('**Synthetic question**'));
+assert(!fs.readFileSync(first.note, 'utf8').includes('待ち理由：'));
 assert.equal(ask('one').id,first.id,'duplicate begin retains episode');
 event({hook_event_name:'PostToolUse',tool_name:'AskUserQuestion',tool_use_id:'other'});assert(fs.existsSync(stateFile));
 event({hook_event_name:'PostToolUse',tool_name:'AskUserQuestion'});assert(fs.existsSync(stateFile),'missing call identity cannot end ask');
@@ -15,7 +17,8 @@ event({hook_event_name:'UserPromptSubmit',prompt_id:'peer-input',transcript_path
 fs.appendFileSync(first.note,'\nUser annotation\n');
 event({hook_event_name:'PostToolUse',tool_name:'AskUserQuestion',tool_use_id:'one'});assert(!fs.existsSync(stateFile));
 const archived=fs.readFileSync(first.note,'utf8');assert(archived.includes('archived: true'));assert(archived.includes('ended_at:'));assert(archived.includes(first.created));assert(archived.includes('User annotation'));
-event({hook_event_name:'PreToolUse',tool_name:'mcp__ccd_turn__wrap_up',tool_input:{blocked:true,ask:'Synthetic decision'}});const second=JSON.parse(fs.readFileSync(stateFile));assert.notEqual(second.id,first.id);
+event({hook_event_name:'PreToolUse',tool_name:'mcp__ccd_turn__wrap_up',tool_input:{blocked:true,ask:'Synthetic decision',recap:'Choose a destination before continuing'}});const second=JSON.parse(fs.readFileSync(stateFile));assert.notEqual(second.id,first.id);
+assert(fs.readFileSync(second.note, 'utf8').includes('待ち理由：Choose a destination before continuing'));
 fs.appendFileSync(transcript,JSON.stringify({type:'user',promptId:'human-input',origin:JSON.stringify({kind:'human'})})+'\n');
 event({hook_event_name:'UserPromptSubmit',prompt_id:'human-input',transcript_path:transcript});assert(!fs.existsSync(stateFile));assert(fs.readFileSync(second.note,'utf8').includes('archived: true'));
 event({hook_event_name:'PreToolUse',tool_name:'mcp__ccd_turn__wrap_up',tool_input:{recap:'r'}});assert(!fs.existsSync(stateFile),'wrap_up without ask or blocked does not begin');
@@ -26,6 +29,10 @@ event({hook_event_name:'UserPromptSubmit',prompt_id:'human-2',transcript_path:tr
 event({hook_event_name:'Stop',last_assistant_message:'All finished.'});assert(!fs.existsSync(stateFile),'Stop without a question does not begin');
 event({hook_event_name:'Stop',last_assistant_message:'説明です。\n\n**これで進めていい？**'});const fourth=JSON.parse(fs.readFileSync(stateFile));assert.equal(fourth.sub,'stop');
 assert(fs.readFileSync(fourth.note,'utf8').includes('**これで進めていい？**'),'headline strips outer markdown once');
+event({session_id:'approval-copy', hook_event_name:'Notification', notification_type:'permission_prompt'});
+const approval = JSON.parse(fs.readFileSync(path.join(root,'state','state-approval-copy-reply.json')));
+assert(fs.readFileSync(approval.note, 'utf8').includes('**実行の許可待ち**'));
+assert(!fs.readFileSync(approval.note, 'utf8').includes('待ち理由：'));
 console.log('PASS Claude matching/missing tool ID, peer retention, Stop retention, Human origin, archive and body retention, ask/Stop question triggers (isolated dry-run)');
 
 const linkA = 'claude://claude.ai/epitaxy/local_12345678-1234-1234-1234-123456789abc';
