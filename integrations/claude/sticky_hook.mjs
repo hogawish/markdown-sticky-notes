@@ -85,15 +85,21 @@ function linkPath(session) {
   return path.join(STATE_DIR, `link-${key}.json`);
 }
 
+const chatTitle = value => typeof value === 'string' ? oneLine(value) : '';
+const titlePath = session => linkPath(session).replace(/\.json$/, '.title');
+
 function sessionLink(session) {
+  let title;
+  try { title = chatTitle(fs.readFileSync(titlePath(session), 'utf8')); } catch {}
+  const fallbackTitle = 'Claudeのチャット';
   try {
-    const { link } = JSON.parse(fs.readFileSync(linkPath(session), 'utf8'));
-    if (validChatLink(link)) return link;
+    const { link, title: registeredTitle } = JSON.parse(fs.readFileSync(linkPath(session), 'utf8'));
+    if (validChatLink(link)) return { link, title: title || chatTitle(registeredTitle) || fallbackTitle };
   } catch {}
-  return DEFAULT_LINK;
+  return { link: DEFAULT_LINK, title: title || fallbackTitle };
 }
 
-async function setSessionLink(session, link, onlyIfMissing = false) {
+async function setSessionLink(session, link, onlyIfMissing = false, title) {
   if (!validSession(session) || !validChatLink(link)) {
     throw new Error('セッションIDと、正式に取得した Claude のチャットリンクを指定してください');
   }
@@ -103,7 +109,7 @@ async function setSessionLink(session, link, onlyIfMissing = false) {
     if (onlyIfMissing && fs.existsSync(file)) return;
     const temp = `${file}.tmp-${crypto.randomUUID()}`;
     try {
-      fs.writeFileSync(temp, JSON.stringify({ link }), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      fs.writeFileSync(temp, JSON.stringify({ link, title: chatTitle(title) || undefined }), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
       fs.renameSync(temp, file);
     } finally {
       fs.rmSync(temp, { force: true });
@@ -176,11 +182,11 @@ async function begin(session, kind, sub, headline, reason, toolUseId) {
     const lines = kind === 'cu'
       ? [`操作担当：${OWNER}`, `目的：${headline}`]
       : [`**${headline}**`, `待ち理由：${reason}`, `返答先：${OWNER}／${WINDOW}`];
-    const link = sessionLink(session);
+    const { link, title: linkTitle } = sessionLink(session);
     if (link) {
-      const label = oneLine(WINDOW).replace(/[\\[\]]/g, '\\$&');
+      const label = linkTitle.replace(/[\\[\]`*_<>~&]/g, char => String.fromCharCode(92) + char);
       const destination = String(link).replaceAll('(', '%28').replaceAll(')', '%29');
-      lines.push(`[${label}のチャット](${destination})`);
+      lines.push(`[${label}](${destination})`);
     }
     const md = ['---', `id: ${id}`, `created: "${created}"`, `title: ${title}`, '---', ...lines, ''].join('\n');
     if (fs.existsSync(note)) throw new Error('note already exists');
@@ -229,8 +235,8 @@ async function end(session, kind, why, onlySubs) {
 // ---- event → action
 async function main() {
   if (['--set-link', '--set-link-if-missing'].includes(argv[0])) {
-    if (argv.length !== 3) throw new Error('使い方: node sticky_hook.mjs --set-link <session_id> <チャットリンク>');
-    await setSessionLink(argv[1], argv[2], argv[0] === '--set-link-if-missing');
+    if (argv.length !== 3 && argv.length !== 4) throw new Error('使い方: node sticky_hook.mjs --set-link <session_id> <チャットリンク> [セッション名]');
+    await setSessionLink(argv[1], argv[2], argv[0] === '--set-link-if-missing', argv[3]);
     process.stdout.write('セッションのチャットリンクを登録しました。\n');
     return;
   }
@@ -281,6 +287,11 @@ async function main() {
       await end(session, 'reply', name, ['permission']);
       break;
     case 'UserPromptSubmit': {
+      const latestTitle = chatTitle(ev.session_title);
+      if (latestTitle) {
+        try { await withLock(session, () => fs.writeFileSync(titlePath(session), latestTitle, 'utf8')); }
+        catch { log({ action: 'session-title-save-failed' }); }
+      }
       // 次の入力をそのまま本人回答とみなさない。transcript の構造化属性 origin.kind が human のときだけ閉じる。
       // 本文の自己申告（「Humanが言った」等）は見ない。判別できなければ付箋を残す。
       if (!readState(session, 'reply')) break;

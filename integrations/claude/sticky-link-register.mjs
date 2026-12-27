@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const [, , skillSessionId, officialLink] = process.argv;
+const [, , skillSessionId, officialLink, sessionTitle] = process.argv;
 const envSessionId = process.env.CLAUDE_SESSION_ID;
 const sessionId = envSessionId ?? skillSessionId;
 if (!sessionId || !/^[A-Za-z0-9-]{1,128}$/.test(sessionId) || sessionId !== skillSessionId) {
@@ -22,7 +22,7 @@ if (!officialLink) {
 
 const result = spawnSync(process.execPath, [
   fileURLToPath(new URL('./sticky_hook.mjs', import.meta.url)),
-  '--set-link-if-missing', sessionId, officialLink
+  '--set-link-if-missing', sessionId, officialLink, ...(sessionTitle ? [sessionTitle] : [])
 ], { stdio: 'ignore' });
 if (result.status !== 0) {
   console.error('付箋への登録に失敗しました。');
