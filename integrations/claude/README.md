@@ -53,6 +53,16 @@ node "<HOOK_DIR>/sticky_hook.mjs" --set-link "<session_id>" "<正式に取得し
 
 対応形式は既存チャットの `claude://claude.ai/…` と `https://claude.ai/…` です。セッションIDからリンクは生成しません。導入済みの場合は、hooksの設定を維持したまま `sticky_hook.mjs` を更新できます。
 
+### 新しいClaude Desktopチャットの自動登録（任意）
+
+1. 配布物の `skills/sticky-link` を `%USERPROFILE%\.claude\skills\sticky-link` に配置します。
+2. Hookフォルダで `node configure.cjs --auto-link-only` を実行し、出力の `hooks.SessionStart` の項目を既存の設定へ追記します。すでに同機能を試用している場合は自動登録の項目を一つにまとめてください。
+3. Claude DesktopのCodeで新しいローカルチャットを開き、普段どおり最初のメッセージを送ります。Claudeが `get_session` からそのチャットの公式リンクを取得し、セッション別リンクを登録します。
+
+`CLAUDE_SESSION_ID` が環境にあればスキルの展開結果と照合し、なければスキルの展開結果を使います。起動時にhookが受け取ったIDに対応する場合に登録します。手動登録済みのリンクは維持します。対象はDesktopの新規チャットです。公式リンクを取得するツールやコマンド実行権限が使えない環境では、手動登録を利用できます。
+
+自動登録を外すには、追加した `sticky-link-start.mjs` のSessionStart項目とスキルを取り除きます。保存済みリンクは引き続き利用できます。
+
 ## 止め方
 
 - `settings.json` から `sticky_hook.mjs` を呼ぶ項目を消す（他の設定変更もある場合、バックアップ全体で無条件に上書きしない）。次のセッションから止まる

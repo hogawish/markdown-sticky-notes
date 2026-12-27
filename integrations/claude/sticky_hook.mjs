@@ -93,13 +93,14 @@ function sessionLink(session) {
   return DEFAULT_LINK;
 }
 
-async function setSessionLink(session, link) {
+async function setSessionLink(session, link, onlyIfMissing = false) {
   if (!validSession(session) || !validChatLink(link)) {
     throw new Error('セッションIDと、正式に取得した Claude のチャットリンクを指定してください');
   }
   fs.mkdirSync(STATE_DIR, { recursive: true });
   await withLock(session, () => {
     const file = linkPath(session);
+    if (onlyIfMissing && fs.existsSync(file)) return;
     const temp = `${file}.tmp-${crypto.randomUUID()}`;
     try {
       fs.writeFileSync(temp, JSON.stringify({ link }), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
@@ -227,9 +228,9 @@ async function end(session, kind, why, onlySubs) {
 
 // ---- event → action
 async function main() {
-  if (argv[0] === '--set-link') {
+  if (['--set-link', '--set-link-if-missing'].includes(argv[0])) {
     if (argv.length !== 3) throw new Error('使い方: node sticky_hook.mjs --set-link <session_id> <チャットリンク>');
-    await setSessionLink(argv[1], argv[2]);
+    await setSessionLink(argv[1], argv[2], argv[0] === '--set-link-if-missing');
     process.stdout.write('セッションのチャットリンクを登録しました。\n');
     return;
   }
@@ -305,7 +306,7 @@ async function main() {
 }
 
 main().catch((e) => {
-  if (argv[0] === '--set-link') {
+  if (['--set-link', '--set-link-if-missing'].includes(argv[0])) {
     process.stderr.write(`${e.message}\n`);
     process.exitCode = 1;
   } else {
