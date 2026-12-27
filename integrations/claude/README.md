@@ -78,7 +78,7 @@ node "<HOOK_DIR>/sticky_hook.mjs" --set-link "<session_id>" "<正式に取得し
 | 判断待ち（permission） | Notification の `permission_prompt` / `elicitation_*`（デスクトップでは約6秒後に来る） | 次の PostToolUse / PostToolUseFailure、PermissionDenied、本人の UserPromptSubmit、Stop |
 | Computer Use（cu） | `mcp__computer-use__*` / `mcp__remote-devices__*` の PreToolUse | Stop |
 
-- 質問や判断依頼は、Agentがその場で書いた質問文や状況説明を表示する。判断依頼を出すときは、何を答えてほしいかを `ask` に、判断に必要な背景を `recap` に、自分の言葉で短く書く。説明が届かないときは、状態名だけを使う
+- 質問や判断依頼は、Agentがその場で書いた質問文や状況説明を文字数で打ち切らずに表示する。判断依頼を出すときは、何を答えてほしいかを `ask` に、判断に必要な背景を `recap` に、自分の言葉で短く書く。説明が届かないときは、状態名だけを使う
 - 付箋は待ちごとに新しい GUID で作る。同じ待ちの間は二重に開かない
 - 閉じる順番（アーカイブ手順）：close → この付箋のアプリ設定がclosedになったか確認 → `ended_at`・`archived: true`・終了行を書く → 読み直して確認
 - 時刻は日本時間（+09:00）固定で書く

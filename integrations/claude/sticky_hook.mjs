@@ -38,7 +38,7 @@ function jst(d = new Date()) {
   const t = new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 19);
   return `${t}+09:00`;
 }
-const oneLine = (s, n = 120) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+const oneLine = s => String(s ?? '').replace(/\s+/g, ' ').trim();
 
 async function readStdin() {
   const chunks = [];
@@ -85,7 +85,7 @@ function linkPath(session) {
   return path.join(STATE_DIR, `link-${key}.json`);
 }
 
-const chatTitle = value => typeof value === 'string' ? oneLine(value) : '';
+const chatTitle = value => typeof value === 'string' ? oneLine(value).slice(0, 120) : '';
 const titlePath = session => linkPath(session).replace(/\.json$/, '.title');
 
 function sessionLink(session) {
@@ -267,7 +267,7 @@ async function main() {
         await begin(session, 'reply', 'ask', oneLine(q?.question) || '質問への回答待ち', '', ev.tool_use_id);
       } else if (tool === 'mcp__ccd_turn__wrap_up' && (ev.tool_input?.blocked === true || oneLine(ev.tool_input?.ask))) {
         // 質問欄(ask)があれば、blocked の付け忘れに関係なく判断待ちとして出す
-        await begin(session, 'reply', 'wrapup', oneLine(ev.tool_input?.ask) || '判断待ち', oneLine(ev.tool_input?.recap, 100));
+        await begin(session, 'reply', 'wrapup', oneLine(ev.tool_input?.ask) || '判断待ち', oneLine(ev.tool_input?.recap));
       } else if (isCu) {
         await begin(session, 'cu', 'cu', 'Computer Useで画面を操作中', '');
       }
