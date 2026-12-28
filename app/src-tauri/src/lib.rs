@@ -2647,8 +2647,9 @@ pub fn run() {
             let m_new = MenuItem::with_id(app, "new", "新規付箋", true, None::<&str>)?;
             let m_list = MenuItem::with_id(app, "list", "一覧を開く", true, None::<&str>)?;
             let m_front = MenuItem::with_id(app, "front", "すべて前面へ", true, None::<&str>)?;
+            let m_minimize = MenuItem::with_id(app, "minimize-all", "すべて最小化", true, None::<&str>)?;
             let m_quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&m_new, &m_list, &m_front, &m_quit])?;
+            let menu = Menu::with_items(app, &[&m_new, &m_list, &m_front, &m_minimize, &m_quit])?;
             let mut tray = TrayIconBuilder::new()
                 .tooltip("付箋")
                 .menu(&menu)
@@ -2663,6 +2664,7 @@ pub fn run() {
                             std::thread::spawn(move || show_list(&app, true));
                         }
                         "front" => bring_all_front(&app),
+                        "minimize-all" => note_shelf::minimize_from_tray(app),
                         "quit" => request_quit(&app),
                         _ => {}
                     }
@@ -2701,7 +2703,7 @@ pub fn run() {
             folder_identity::reconnect_folder,
             folder_merge::plan_folder_merge,
             folder_merge::merge_registered_folders,
-            note_links::note_link,
+            note_links::note_link, note_links::note_links,
             note_reference,
             note_links::open_note_link,
             open_folder,
@@ -2743,6 +2745,7 @@ pub fn run() {
             note_shelf::open_minimized_menu,
             select_note_branch,
             note_shelf::minimize_drag_selection,
+            note_shelf::minimize_all_notes,
             note_shelf::report_minimized_selection,
             duplicate_note,
             note_groups::organize_notes,

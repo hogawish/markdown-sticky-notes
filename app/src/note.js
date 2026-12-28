@@ -842,6 +842,26 @@ async function manageBranch(action) {
     setStatus(String(error));
   }
 }
+async function copySelectedNoteLinks(menuClosed, clipboard = navigator.clipboard) {
+  try {
+    await menuClosed;
+    const links = await invoke("note_links", {paths: null});
+    await clipboard.writeText(links);
+    setStatus("付箋へのリンクをコピーしました");
+    return true;
+  } catch (error) {
+    setStatus("付箋へのリンクをコピーできません: " + error);
+    return false;
+  }
+}
+async function minimizeAllFromMenu(menuClosed) {
+  try {
+    await menuClosed;
+    await invoke("minimize_all_notes");
+  } catch (error) {
+    setStatus("最小化できません: " + error);
+  }
+}
 bindMarkingMenu({
   document, window, menu: $("marking-menu"), panel, storage: localStorage,
   canOpen: event => !!note && !closing && !attachmentAction &&
@@ -849,13 +869,15 @@ bindMarkingMenu({
   rememberTarget: () => ed.view.state,
   available: (action, target) => isClipboardAction(action)
     ? !closing && !ed.view.composing && canUseClipboard(action, target)
-    : action === "capture" || action === "minimizeBranch" || (action === "archive" && !archived) || (Object.hasOwn(markingButtons, action) &&
+    : action === "copyNoteLinks" || action === "capture" || action === "minimizeAll" || action === "minimizeBranch" || (action === "archive" && !archived) || (Object.hasOwn(markingButtons, action) &&
       !$(markingButtons[action]).disabled && (action !== "tab" || !!currentTabLink) &&
       (action !== "minimizeSelection" || hasDragSelection())),
   execute: (action, menuClosed, target) => {
     if (isClipboardAction(action)) return void useClipboard(action, ed.view, target, menuClosed, setStatus);
+    if (action === "copyNoteLinks") return copySelectedNoteLinks(menuClosed);
     if (action === "capture") return captureNoteImage(menuClosed);
     if (action === "archive") return archiveSafely(true);
+    if (action === "minimizeAll") return minimizeAllFromMenu(menuClosed);
     if (action === "minimizeBranch") return manageBranch(action);
     $(markingButtons[action]).click();
   },
@@ -895,6 +917,8 @@ document.addEventListener("contextmenu", event => {
   arrangeOptions.hidden = true;
   const selected = hasDragSelection();
   $("capture-note-image-context").disabled = closing || !!attachmentAction;
+  $("copy-note-links-context").textContent = selected
+    ? "選択した付箋へのリンクをコピー" : "付箋へのリンクをコピー";
   $("reset-note-position").textContent = selected ? "選択した付箋の位置をリセット" : "位置をリセット";
   $("merge-selected").hidden = !selected;
   $("minimize-selected").hidden = !selected;
@@ -915,6 +939,10 @@ document.addEventListener("contextmenu", event => {
 });
 $("select-note-branch").addEventListener("click", () => manageBranch("selectBranch"));
 $("minimize-selected").addEventListener("click", () => manageBranch("minimizeSelection"));
+$("copy-note-links-context").addEventListener("click", async event => {
+  const clipboard = event.currentTarget.ownerDocument.defaultView.navigator.clipboard;
+  if (await copySelectedNoteLinks(undefined, clipboard)) panel.close(arrangeMenu);
+});
 $("copy-note-reference").addEventListener("click", async event => {
   const clipboard = event.currentTarget.ownerDocument.defaultView.navigator.clipboard;
   try {

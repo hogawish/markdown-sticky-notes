@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.21.5
+
+- Copy links to the selected notes as Markdown, with one named link per line. Use the note list, the note context menu, or a marking menu assignment.
+- Minimize all open notes to their existing monitor shelves from the list, tray, or a marking menu assignment.
+
 ## 0.21.4
 
 - Keep display position synchronization available on demand in the note context menu. Display layout changes no longer send a position synchronization request to every WebView2 window.

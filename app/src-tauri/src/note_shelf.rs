@@ -222,6 +222,37 @@ pub(super) async fn minimize_drag_selection(window: WebviewWindow) -> Result<(),
     if !members.iter().any(|label| label == window.label()) {
         return Err("最小化する付箋を選択してください".into());
     }
+    minimize_batch(app, members).await
+}
+
+pub(super) async fn minimize_open_notes(app: &AppHandle) -> Result<(), String> {
+    let parked: HashSet<_> = app.state::<Shelf>().notes.lock().unwrap().iter()
+        .map(|note| note.chip.label.clone()).collect();
+    let members = app.webview_windows().into_keys()
+        .filter(|label| label.starts_with("note-") && !parked.contains(label))
+        .collect();
+    minimize_batch(app, members).await
+}
+
+#[tauri::command]
+pub(super) async fn minimize_all_notes(window: WebviewWindow) -> Result<(), String> {
+    let app = window.app_handle();
+    if window.label() != "list" {
+        path_of_window(&app.state::<AppState>(), &window)?;
+    }
+    minimize_open_notes(app).await
+}
+
+pub(super) fn minimize_from_tray(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = minimize_open_notes(&app).await {
+            app.dialog().message(error).title("すべて最小化").show(|_| {});
+        }
+    });
+}
+
+async fn minimize_batch(app: &AppHandle, members: Vec<String>) -> Result<(), String> {
+    if members.is_empty() { return Ok(()); }
     let shelf = app.state::<Shelf>();
     let id = shelf.next_batch.fetch_add(1, Ordering::Relaxed);
     let (events, receive) = mpsc::channel();

@@ -33,14 +33,66 @@ fn origin(window:&WebviewWindow,st:&AppState,path:Option<String>)->Result<PathBu
         else if window.label().starts_with("note-"){path_of_window(st,window)?}
         else{return Err("付箋または一覧から操作してください".into());};checked(st,&path)
 }
-#[tauri::command]
-pub(super) fn note_link(window:WebviewWindow,state:State<'_,AppState>,path:Option<String>)->Result<String,String>{
-    let path=origin(&window,&state,path)?;let folder=folder_for(&state,&path)?;
-    folder_identity::ensure(Path::new(&folder.path),&folder.id)?;
-    let text=read_snapshot(&path)?.0;let(front,body)=split_front(&text);let title=note_metadata(front).title.unwrap_or_else(||title_of(body));
-    let title=title.replace('\\',"\\\\").replace('[',"\\[").replace(']',"\\]").replace(['\r','\n']," ");
-    Ok(format!("[{title}](sticky-note://{}/{})",encode(&folder.id),encode(&path.file_name().ok_or("ファイル名がありません")?.to_string_lossy())))
+fn markdown_link(state: &AppState, path: &Path) -> Result<String, String> {
+    let folder = folder_for(state, path)?;
+    folder_identity::ensure(Path::new(&folder.path), &folder.id)?;
+    let (text, _) = read_snapshot(path)?;
+    let (front, body) = split_front(&text);
+    let title = note_metadata(front).title.unwrap_or_else(|| title_of(body));
+    let mut label = String::new();
+    for ch in title.chars() {
+        match ch {
+            '\r' | '\n' => label.push(' '),
+            '\\' | '[' | ']' | '*' | '_' | '`' | '~' | '<' | '>' | '&' => {
+                label.push('\\');
+                label.push(ch);
+            }
+            _ => label.push(ch),
+        }
+    }
+    let name = path.file_name().ok_or("ファイル名がありません")?;
+    Ok(format!("[{label}](sticky-note://{}/{})", encode(&folder.id), encode(&name.to_string_lossy())))
 }
+#[tauri::command]
+pub(super) fn note_link(window: WebviewWindow, state: State<'_, AppState>, path: Option<String>) -> Result<String, String> {
+    markdown_link(&state, &origin(&window, &state, path)?)
+}
+
+#[tauri::command]
+pub(super) async fn note_links(window: WebviewWindow, paths: Option<Vec<String>>) -> Result<String, String> {
+    let app = window.app_handle().clone();
+    let paths = match window.label() {
+        "list" => paths.ok_or("付箋を選択してください")?,
+        label if label.starts_with("note-") => {
+            let state = app.state::<AppState>();
+            let current = path_of_window(&state, &window)?;
+            let selected = state.drag_group.lock().unwrap().members.clone();
+            if selected.iter().any(|member| member == label) {
+                let labels = state.labels.lock().unwrap();
+                selected.iter().filter_map(|member| labels.get(member).cloned()).collect()
+            } else {
+                vec![current]
+            }
+        }
+        _ => return Err("付箋または一覧から操作してください".into()),
+    };
+    if paths.is_empty() { return Err("付箋を選択してください".into()); }
+    tauri::async_runtime::spawn_blocking(move || markdown_links(&app.state::<AppState>(), paths))
+        .await.map_err(|error| error.to_string())?
+}
+
+fn markdown_links(state: &AppState, paths: Vec<String>) -> Result<String, String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut links = Vec::new();
+    for path in paths {
+        let path = checked(state, &path)?;
+        if seen.insert(path.clone()) {
+            links.push(markdown_link(state, &path)?);
+        }
+    }
+    Ok(links.join("\n"))
+}
+
 #[tauri::command]
 pub(super) async fn open_note_link(window:WebviewWindow,state:State<'_,AppState>,uri:String,source:Option<String>)->Result<(),String>{
     let source=origin(&window,&state,source)?;let path=resolve(&state,&source,&uri)?;let app=window.app_handle().clone();
@@ -60,6 +112,10 @@ pub(super) async fn open_note_link(window:WebviewWindow,state:State<'_,AppState>
   let st=AppState{cfg:Mutex::new(Config{folders:vec![FolderCfg{id:"a".into(),path:a.to_string_lossy().into(),label:"same".into()},FolderCfg{id:"b".into(),path:b.to_string_lossy().into(),label:"same".into()}],..Default::default()}),cfg_path:temp.path().join("cfg"),labels:Default::default(),dirty:Default::default(),writes:Default::default(),config_writes:Default::default(),moving_folder:Default::default(),opening_notes:Default::default(),quit_requested:Default::default(),drag_group:Default::default(),note_tools:Default::default()};
   assert_eq!(resolve(&st,&a.join("one.md"),"two.md").unwrap(),a.join("two.md"));assert_eq!(resolve(&st,&a.join("one.md"),&format!("sticky-note://b/{}",encode("日本語 (a).md"))).unwrap(),b.join("日本語 (a).md"));
   assert!(resolve(&st,&a.join("one.md"),"sticky-note://missing/two.md").is_err());
+  fs::write(b.join("日本語 (a).md"), "# 日本語 [付箋]\n").unwrap();
+  let paths = vec![b.join("日本語 (a).md"), a.join("one.md"), b.join("日本語 (a).md")];
+  let links = markdown_links(&st, paths.into_iter().map(|path| path.to_string_lossy().into_owned()).collect()).unwrap();
+  assert_eq!(links, format!("[日本語 \\[付箋\\]](sticky-note://b/{})\n[one](sticky-note://a/one.md)", encode("日本語 (a).md")));
   let marker=folder_identity::merged_marker(&b,"b",vec!["old-b".into()]).unwrap();atomic_write(&b.join(folder_identity::MARKER),&marker).unwrap();
   assert_eq!(resolve(&st,&a.join("one.md"),&format!("sticky-note://old-b/{}",encode("日本語 (a).md"))).unwrap(),b.join("日本語 (a).md"));
  }
