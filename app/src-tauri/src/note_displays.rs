@@ -319,13 +319,6 @@ fn apply(app: &AppHandle, old: &Stable, screens: &[Screen], history: &mut Vec<Re
     });
     drop(cfg);
     if changed { mark_dirty(&st); }
-    for window in app.webview_windows().values() {
-        if window.label().starts_with("note-") || window.label().starts_with("panel-") || note_shelf::is_shelf(window.label()) {
-            if let Err(error) = note_panel::notify_position(window) {
-                eprintln!("Could not synchronize display position: {error}");
-            }
-        }
-    }
     for (window, _) in live.values() { let _ = window.emit("sticky-display-layout", ()); }
 
     history.retain(|layout| layout.screens != old.screens && layout.screens != screens);

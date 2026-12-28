@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.4
+
+- Keep display position synchronization available on demand in the note context menu. Display layout changes no longer send a position synchronization request to every WebView2 window.
+
 ## 0.21.3
 
 - Reload one open note from its right-click menu in the note list. Confirm first because unsaved input may be lost.
