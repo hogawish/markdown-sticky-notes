@@ -30,6 +30,29 @@ const CLAUDE_LOCAL_URI = new RegExp(`^claude://claude\\.ai/epitaxy/local_${CLAUD
 const WINDOW = opt('--window', proj.window || (PROJECT_DIR ? path.basename(PROJECT_DIR) : 'Claude窓口'));
 const OWNER = opt('--owner', proj.owner || 'Claude');
 const DRY = argv.includes('--dry-run'); // テスト用: app.exe を呼ばない
+const LINK_FLAGS = ['--set-link', '--set-link-if-missing'];
+const PROOF_DIR = path.join(HERE, 'sessions');
+
+// SessionStart が残した印。これがある session だけ、人の確認なしに登録できる。
+function hasSessionStartProof(session) {
+  try {
+    return fs.existsSync(path.join(PROOF_DIR, crypto.createHash('sha256').update(session).digest('hex')));
+  } catch { return false; }
+}
+
+// 印が無いときは、人が端末で中身を見て確かめる。端末が無ければ登録しない。
+async function confirmOnTty(session, link, title) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new Error('このセッションにはSessionStartの印がありません。手で登録するときは、対話できる端末から実行してください。');
+  }
+  const { createInterface } = await import('node:readline/promises');
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    process.stdout.write(`\nこのチャットを付箋に登録します。\n  session: ${session}\n  link   : ${link}\n  title  : ${title || '(無し)'}\n`);
+    const a = (await rl.question('この内容でよければ yes と入力してください: ')).trim();
+    if (a !== 'yes') throw new Error('登録を取りやめました。');
+  } finally { rl.close(); }
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (o) => { try { fs.appendFileSync(LOG, JSON.stringify({ t: jst(), ...o }) + '\n', 'utf8'); } catch {} };
@@ -234,9 +257,11 @@ async function end(session, kind, why, onlySubs) {
 
 // ---- event → action
 async function main() {
-  if (['--set-link', '--set-link-if-missing'].includes(argv[0])) {
+  if (LINK_FLAGS.includes(argv[0])) {
     if (argv.length !== 3 && argv.length !== 4) throw new Error('使い方: node sticky_hook.mjs --set-link <session_id> <チャットリンク> [セッション名]');
-    await setSessionLink(argv[1], argv[2], argv[0] === '--set-link-if-missing', argv[3]);
+    const [flag, session, link, title] = argv;
+    if (!hasSessionStartProof(session)) await confirmOnTty(session, link, title);
+    await setSessionLink(session, link, flag === '--set-link-if-missing', title);
     process.stdout.write('セッションのチャットリンクを登録しました。\n');
     return;
   }
@@ -318,7 +343,7 @@ async function main() {
 }
 
 main().catch((e) => {
-  if (['--set-link', '--set-link-if-missing'].includes(argv[0])) {
+  if (LINK_FLAGS.includes(argv[0])) {
     process.stderr.write(`${e.message}\n`);
     process.exitCode = 1;
   } else {

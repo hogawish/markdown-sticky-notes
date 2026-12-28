@@ -48,10 +48,18 @@ function register(id, link, expected = 0) {
   const result = spawnSync(process.execPath, [script, '--set-link', id, link], { input: '', encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, expected, result.stderr);
 }
+function proof(id) {
+  const dir = path.join(root, 'sessions');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, require('node:crypto').createHash('sha256').update(id).digest('hex')), 'SessionStart\n');
+}
 function beginFor(id, args = []) {
   event({session_id:id, hook_event_name:'PreToolUse', tool_name:'AskUserQuestion', tool_use_id:'link-test'}, args);
   return JSON.parse(fs.readFileSync(path.join(root,'state',`state-${id}-reply.json`))).note;
 }
+// 起動時のhookを通っていないセッションは、端末が無ければ登録しない。
+register('chat-a', linkA, 1);
+proof('chat-a');proof('chat-b');proof('../chat-a');
 register('chat-a', linkA);
 register('chat-b', linkB);
 register('../chat-a', replacement, 1);
