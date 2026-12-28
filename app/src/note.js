@@ -842,6 +842,16 @@ async function manageBranch(action) {
     setStatus(String(error));
   }
 }
+async function copySelectedNoteLinks(menuClosed) {
+  try {
+    await menuClosed;
+    const links = await invoke("note_links", {paths: null});
+    await navigator.clipboard.writeText(links);
+    setStatus("付箋へのリンクをコピーしました");
+  } catch (error) {
+    setStatus(String(error));
+  }
+}
 bindMarkingMenu({
   document, window, menu: $("marking-menu"), panel, storage: localStorage,
   canOpen: event => !!note && !closing && !attachmentAction &&
@@ -849,11 +859,12 @@ bindMarkingMenu({
   rememberTarget: () => ed.view.state,
   available: (action, target) => isClipboardAction(action)
     ? !closing && !ed.view.composing && canUseClipboard(action, target)
-    : action === "capture" || action === "minimizeBranch" || (action === "archive" && !archived) || (Object.hasOwn(markingButtons, action) &&
+    : action === "copyNoteLinks" || action === "capture" || action === "minimizeBranch" || (action === "archive" && !archived) || (Object.hasOwn(markingButtons, action) &&
       !$(markingButtons[action]).disabled && (action !== "tab" || !!currentTabLink) &&
       (action !== "minimizeSelection" || hasDragSelection())),
   execute: (action, menuClosed, target) => {
     if (isClipboardAction(action)) return void useClipboard(action, ed.view, target, menuClosed, setStatus);
+    if (action === "copyNoteLinks") return copySelectedNoteLinks(menuClosed);
     if (action === "capture") return captureNoteImage(menuClosed);
     if (action === "archive") return archiveSafely(true);
     if (action === "minimizeBranch") return manageBranch(action);

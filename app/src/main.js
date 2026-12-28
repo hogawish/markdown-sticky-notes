@@ -31,7 +31,7 @@ let archiveConfirmation = null;
 let archiveTimer;
 let contextFolderId=null;
 let contextNotePath=null;
-let contextResetNotes=[];
+let contextNotes=[];
 let noteToReload;
 const reloadDialog = $("reload-note-dialog");
 function confirmNoteReload(note) {
@@ -55,7 +55,7 @@ reloadDialog.addEventListener("close", async () => {
   } catch (error) { showError("再読み込みできません: " + error); }
 });
 $("list-reset-note-position").addEventListener("click", async () => {
-  const notes = contextResetNotes;
+  const notes = contextNotes;
   $("note-context-menu").hidePopover();
   if (bulkRunning || !notes.length) return;
   bulkRunning = true;
@@ -74,10 +74,14 @@ $("list-reset-note-position").addEventListener("click", async () => {
     renderNotes();
   }
 });
-document.getElementById('list-copy-note-link').addEventListener('click',async()=>{
-  $('note-context-menu').hidePopover();
-  try{await navigator.clipboard.writeText(await invoke('note_link',{path:contextNotePath}));showError('');}
-  catch(e){showError(String(e));}
+$("list-copy-note-link").addEventListener("click", async () => {
+  const paths = contextNotes.map(note => note.path);
+  $("note-context-menu").hidePopover();
+  try {
+    const links = await invoke("note_links", {paths});
+    await navigator.clipboard.writeText(links);
+    showError("");
+  } catch (error) { showError(String(error)); }
 });
 function showFolderMenu(folder,event){
   event.preventDefault();event.stopPropagation();contextFolderId=folder.id;
@@ -172,10 +176,12 @@ function renderNotes() {
     li.addEventListener('contextmenu',event=>{
       if(event.target.closest('.note-body-preview,input,button,select'))return;
       event.preventDefault();contextNotePath=n.path;
-      contextResetNotes = selected.has(n.path) ? notes.filter(note => selected.has(note.path)) : [n];
+      contextNotes = selected.has(n.path) ? notes.filter(note => selected.has(note.path)) : [n];
       const reset = $("list-reset-note-position");
-      reset.textContent = contextResetNotes.length > 1 ? "選択した付箋の位置をリセット" : "位置をリセット";
+      reset.textContent = contextNotes.length > 1 ? "選択した付箋の位置をリセット" : "位置をリセット";
       reset.disabled = bulkRunning;
+      $("list-copy-note-link").textContent = contextNotes.length > 1
+        ? "選択した付箋へのリンクをコピー" : "付箋へのリンクをコピー";
       $("list-reload-note").hidden = !n.open;
       const menu=$('note-context-menu');menu.showPopover();
       menu.style.left=Math.max(4,Math.min(event.clientX,innerWidth-menu.offsetWidth-4))+'px';

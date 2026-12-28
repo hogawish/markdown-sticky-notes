@@ -18,6 +18,7 @@ const markingActions = {
   capture: "スクショを貼る",
   cut: "切り取り",
   copy: "コピー",
+  copyNoteLinks: "付箋へのリンクをコピー",
   paste: "貼り付け",
 };
 const defaults = {

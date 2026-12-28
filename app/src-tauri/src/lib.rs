@@ -2701,7 +2701,7 @@ pub fn run() {
             folder_identity::reconnect_folder,
             folder_merge::plan_folder_merge,
             folder_merge::merge_registered_folders,
-            note_links::note_link,
+            note_links::note_link, note_links::note_links,
             note_reference,
             note_links::open_note_link,
             open_folder,
