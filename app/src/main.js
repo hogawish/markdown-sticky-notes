@@ -992,6 +992,15 @@ $("add-folder").addEventListener("click", async () => {
   } catch (e) { showError(String(e)); }
 });
 
+$("minimize-all").addEventListener("click", async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await invoke("minimize_all_notes");
+    showError("");
+  } catch (error) { showError("最小化できません: " + error); }
+  finally { button.disabled = false; }
+});
 $("quit").addEventListener("click", () => invoke("quit_app"));
 
 $("search").value = filters.query;
