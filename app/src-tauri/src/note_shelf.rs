@@ -236,8 +236,11 @@ pub(super) async fn minimize_open_notes(app: &AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub(super) async fn minimize_all_notes(window: WebviewWindow) -> Result<(), String> {
-    if window.label() != "list" { return Err("付箋の一覧から操作してください".into()); }
-    minimize_open_notes(window.app_handle()).await
+    let app = window.app_handle();
+    if window.label() != "list" {
+        path_of_window(&app.state::<AppState>(), &window)?;
+    }
+    minimize_open_notes(app).await
 }
 
 pub(super) fn minimize_from_tray(app: AppHandle) {

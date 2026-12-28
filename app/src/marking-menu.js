@@ -11,6 +11,7 @@ const markingActions = {
   size: "標準サイズ",
   selectBranch: "子孫ごと選択",
   minimizeSelection: "選択を一括最小化",
+  minimizeAll: "すべて最小化",
   minimizeBranch: "子孫ごと最小化",
   archive: "アーカイブ",
   trash: "ゴミ箱へ移動",

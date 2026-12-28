@@ -854,6 +854,14 @@ async function copySelectedNoteLinks(menuClosed, clipboard = navigator.clipboard
     return false;
   }
 }
+async function minimizeAllFromMenu(menuClosed) {
+  try {
+    await menuClosed;
+    await invoke("minimize_all_notes");
+  } catch (error) {
+    setStatus("最小化できません: " + error);
+  }
+}
 bindMarkingMenu({
   document, window, menu: $("marking-menu"), panel, storage: localStorage,
   canOpen: event => !!note && !closing && !attachmentAction &&
@@ -861,7 +869,7 @@ bindMarkingMenu({
   rememberTarget: () => ed.view.state,
   available: (action, target) => isClipboardAction(action)
     ? !closing && !ed.view.composing && canUseClipboard(action, target)
-    : action === "copyNoteLinks" || action === "capture" || action === "minimizeBranch" || (action === "archive" && !archived) || (Object.hasOwn(markingButtons, action) &&
+    : action === "copyNoteLinks" || action === "capture" || action === "minimizeAll" || action === "minimizeBranch" || (action === "archive" && !archived) || (Object.hasOwn(markingButtons, action) &&
       !$(markingButtons[action]).disabled && (action !== "tab" || !!currentTabLink) &&
       (action !== "minimizeSelection" || hasDragSelection())),
   execute: (action, menuClosed, target) => {
@@ -869,6 +877,7 @@ bindMarkingMenu({
     if (action === "copyNoteLinks") return copySelectedNoteLinks(menuClosed);
     if (action === "capture") return captureNoteImage(menuClosed);
     if (action === "archive") return archiveSafely(true);
+    if (action === "minimizeAll") return minimizeAllFromMenu(menuClosed);
     if (action === "minimizeBranch") return manageBranch(action);
     $(markingButtons[action]).click();
   },
