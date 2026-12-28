@@ -842,14 +842,16 @@ async function manageBranch(action) {
     setStatus(String(error));
   }
 }
-async function copySelectedNoteLinks(menuClosed) {
+async function copySelectedNoteLinks(menuClosed, clipboard = navigator.clipboard) {
   try {
     await menuClosed;
     const links = await invoke("note_links", {paths: null});
-    await navigator.clipboard.writeText(links);
+    await clipboard.writeText(links);
     setStatus("付箋へのリンクをコピーしました");
+    return true;
   } catch (error) {
-    setStatus(String(error));
+    setStatus("付箋へのリンクをコピーできません: " + error);
+    return false;
   }
 }
 bindMarkingMenu({
@@ -906,6 +908,8 @@ document.addEventListener("contextmenu", event => {
   arrangeOptions.hidden = true;
   const selected = hasDragSelection();
   $("capture-note-image-context").disabled = closing || !!attachmentAction;
+  $("copy-note-links-context").textContent = selected
+    ? "選択した付箋へのリンクをコピー" : "付箋へのリンクをコピー";
   $("reset-note-position").textContent = selected ? "選択した付箋の位置をリセット" : "位置をリセット";
   $("merge-selected").hidden = !selected;
   $("minimize-selected").hidden = !selected;
@@ -926,6 +930,10 @@ document.addEventListener("contextmenu", event => {
 });
 $("select-note-branch").addEventListener("click", () => manageBranch("selectBranch"));
 $("minimize-selected").addEventListener("click", () => manageBranch("minimizeSelection"));
+$("copy-note-links-context").addEventListener("click", async event => {
+  const clipboard = event.currentTarget.ownerDocument.defaultView.navigator.clipboard;
+  if (await copySelectedNoteLinks(undefined, clipboard)) panel.close(arrangeMenu);
+});
 $("copy-note-reference").addEventListener("click", async event => {
   const clipboard = event.currentTarget.ownerDocument.defaultView.navigator.clipboard;
   try {
