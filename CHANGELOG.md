@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.22.1
+
+- Restore minimized notes to their shelves after restarting, in the same order and with the saved layout.
+- Show all restored cards together on startup so each card in a stack is available immediately.
+
 ## 0.22.0
 
 - Right-click the minimized-note shelf to place it on any screen edge and choose an extra-small, small, normal, or large size. Each monitor keeps its own settings.

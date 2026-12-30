@@ -77,6 +77,8 @@ struct NoteState {
     pin: bool,
     #[serde(default)]
     open: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    minimized: Option<note_shelf::SavedChip>,
     #[serde(default)]
     attachment: Option<follow::Binding>,
     #[serde(default)]
@@ -549,6 +551,7 @@ fn open_window_with(
         let restored = w.hwnd().ok().is_some_and(|hwnd| follow::restore_parked_note(hwnd.0 as usize));
         if restored { note_shelf::remove(app, &label); }
         else { let _ = w.show(); }
+        note_shelf::clear_saved(&st, &key);
         let _ = w.unminimize();
         if let Err(error) = note_size::repair_existing(&w, &st, &key) {
             eprintln!("Could not repair note on open: {error}");
@@ -566,6 +569,7 @@ fn open_window_with(
         .filter(|l| l.starts_with("note-"))
         .count() as i32;
     let pin = req.and_then(|r| r.pin).unwrap_or(ns.pin);
+    let restore_to_shelf = restore_key.is_some() && ns.minimized.is_some();
 
     let panel_app = app.clone();
     let panel_source = label.clone();
@@ -578,8 +582,8 @@ fn open_window_with(
         .decorations(false)
         .skip_taskbar(true)
         .always_on_top(pin)
-        .visible(initial_attachment.is_none())
-        .focused(focus && initial_attachment.is_none())
+        .visible(initial_attachment.is_none() && !restore_to_shelf)
+        .focused(focus && initial_attachment.is_none() && !restore_to_shelf)
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -639,8 +643,15 @@ fn open_window_with(
         let e = c.notes.entry(key.clone()).or_default();
         e.open = true;
         e.pin = pin;
+        if !restore_to_shelf { e.minimized = None; }
     }
     mark_dirty(&st);
+    if restore_to_shelf {
+        if let Err(error) = note_shelf::restore_on_startup(&w, &key) {
+            eprintln!("Could not schedule minimized note restore: {error}");
+            if w.show().is_ok() { note_shelf::clear_saved(&st, &key); }
+        }
+    }
     apply_request(app, &w, &key, req)
 }
 
@@ -1768,6 +1779,7 @@ fn move_note_file(st: &AppState, path: &str, folder: &str, base_revision: &str) 
         let mut config = st.cfg.lock().unwrap();
         if let Some(mut position) = config.notes.remove(&previous) {
             position.open = false;
+            position.minimized = None;
             config.notes.insert(next.clone(), position);
         }
         note_parent::retarget(&mut config,&previous,Some(&next));
@@ -1879,7 +1891,12 @@ fn apply_note_pin(window:&WebviewWindow,state:&AppState,path:&str,on:bool)->Resu
 #[tauri::command]
 fn close_note(window: WebviewWindow, state: State<'_, AppState>) -> Result<(), String> {
     let path = path_of_window(&state, &window)?;
-    state.cfg.lock().unwrap().notes.entry(path).or_default().open = state.quit_requested.load(Ordering::SeqCst);
+    {
+        let mut cfg = state.cfg.lock().unwrap();
+        let note = cfg.notes.entry(path).or_default();
+        note.open = state.quit_requested.load(Ordering::SeqCst);
+        if !note.open { note.minimized = None; }
+    }
     mark_dirty(&state);
     window.destroy().map_err(|e| e.to_string())?;
     state.labels.lock().unwrap().remove(window.label());
@@ -2578,6 +2595,7 @@ pub fn run() {
                 }
             }
             for folder in &cfg.folders{if Path::new(&folder.path).is_dir(){if let Err(e)=folder_identity::ensure(Path::new(&folder.path),&folder.id){eprintln!("Could not initialize folder identity: {e}");}}}
+            app.manage(note_shelf::Shelf::new(&cfg));
             app.manage(AppState {
                 cfg: Mutex::new(cfg),
                 cfg_path,
@@ -2592,7 +2610,6 @@ pub fn run() {
                 note_tools: Mutex::default(),
             });
 
-            app.manage(note_shelf::Shelf::default());
             app.manage(note_size::Recovery::default());
             app.manage(note_displays::Recovery::default());
             // 設定の書き出し(動かしている間は、まとめて2秒おき)
@@ -2631,6 +2648,9 @@ pub fn run() {
             let pending: Vec<_> = to_open.into_iter()
                 .filter(|path| !try_restore_note(app.handle(), path))
                 .collect();
+            if let Err(error) = note_shelf::finish_startup(app.handle()) {
+                eprintln!("Could not finish restoring minimized notes: {error}");
+            }
             // コマンドライン付きで起動されたとき(動いているアプリが無かった場合)も、同じ処理で実行する
             let startup_args: Vec<String> = env::args().collect();
             let cli_start = !matches!(cli::parse(startup_args.get(1..).unwrap_or(&[])), Ok(None));
@@ -2742,7 +2762,7 @@ pub fn run() {
             note_size::reset_note_size,
             note_shelf::minimize_note,
             note_shelf::minimized_notes,
-            note_shelf::minimized_shelf_layout,
+            note_shelf::minimized_shelf_snapshot,
             note_shelf::toggle_minimized_stack,
             note_shelf::restore_minimized_note,
             note_shelf::restore_minimized_screen,

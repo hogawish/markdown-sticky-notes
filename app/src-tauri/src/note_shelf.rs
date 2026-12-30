@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 use std::sync::mpsc;
 use std::time::Instant;
 use tauri::menu::{CheckMenuItem, Submenu};
@@ -7,8 +7,7 @@ use tauri_plugin_dialog::DialogExt;
 
 const PREFIX: &str = "minimized-notes-";
 const RESTORE_MENU: &str = "restore-minimized:";
-const CHANGED: &str = "sticky-minimized-notes";
-const LAYOUT_CHANGED: &str = "sticky-shelf-layout";
+const CHANGED: &str = "sticky-minimized-shelf";
 const LAYOUT_MENU: &str = "shelf-layout:";
 
 pub(super) fn is_shelf(label: &str) -> bool { label.starts_with(PREFIX) }
@@ -21,6 +20,26 @@ struct Screen {
     scale: f64,
 }
 
+impl Screen {
+    fn from_monitor(monitor: &tauri::Monitor) -> Self {
+        let label = format!("{PREFIX}{}-{}", monitor.position().x, monitor.position().y);
+        Self {
+            key: monitor.name().filter(|name| !name.is_empty()).cloned().unwrap_or_else(|| label.clone()),
+            label,
+            work: work_rect(monitor),
+            scale: monitor.scale_factor(),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct SavedChip {
+    monitor: String,
+    order: u64,
+    title: String,
+    color: String,
+}
+
 #[derive(Clone, Serialize)]
 pub(super) struct Chip {
     label: String,
@@ -31,6 +50,7 @@ pub(super) struct Chip {
 struct MinimizedNote {
     screen: Screen,
     chip: Chip,
+    order: u64,
 }
 
 // Session-only UI state. The note window and its saved geometry stay intact.
@@ -39,6 +59,9 @@ pub(super) struct Shelf {
     notes: Mutex<Vec<MinimizedNote>>,
     batch: Mutex<Option<MinimizeBatch>>,
     next_batch: AtomicU32,
+    next_order: AtomicU64,
+    revision: AtomicU32,
+    starting: AtomicBool,
 }
 
 struct MinimizeBatch {
@@ -48,6 +71,16 @@ struct MinimizeBatch {
 }
 
 impl Shelf {
+    pub(super) fn new(cfg: &Config) -> Self {
+        let next = cfg.notes.values().filter_map(|note| note.minimized.as_ref())
+            .map(|chip| chip.order).max().map_or(0, |order| order.saturating_add(1));
+        Self {
+            next_order: AtomicU64::new(next),
+            starting: AtomicBool::new(true),
+            ..Self::default()
+        }
+    }
+
     fn record(&self, id: u32, label: &str, ok: bool, title: String) {
         let mut batch = self.batch.lock().unwrap();
         let Some(batch) = batch.as_mut().filter(|batch| batch.id == id) else { return };
@@ -151,24 +184,29 @@ fn appearance(app: &AppHandle, screen: &Screen) -> Appearance {
         .get(&screen.key).copied().unwrap_or_default()
 }
 
+#[derive(Clone, Serialize)]
+pub(super) struct Snapshot {
+    revision: u32,
+    layout: Layout,
+    chips: Vec<Chip>,
+}
+
 fn refresh(app: &AppHandle, screen: &Screen) -> Result<(), String> {
     let Some(window) = app.get_webview_window(&screen.label) else { return Ok(()) };
     let chips = chips(app, &screen.label);
     let native = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
-    if chips.is_empty() {
-        app.emit_to(&screen.label, CHANGED, chips).map_err(|e| e.to_string())?;
-        follow::hide(native);
-        return Ok(());
-    }
-
     let appearance = appearance(app, screen);
     let layout = appearance.layout();
-    let (size, position) = layout.bounds(screen, appearance.edge, chips.len());
-    window.set_size(size).map_err(|e| e.to_string())?;
-    app.emit_to(&screen.label, LAYOUT_CHANGED, layout).map_err(|e| e.to_string())?;
-    app.emit_to(&screen.label, CHANGED, chips).map_err(|e| e.to_string())?;
-    follow::place_feedback(native, position);
-    Ok(())
+    if chips.is_empty() {
+        follow::hide(native);
+    } else {
+        let (size, position) = layout.bounds(screen, appearance.edge, chips.len());
+        window.set_size(size).map_err(|e| e.to_string())?;
+        follow::place_feedback(native, position);
+    }
+    let revision = app.state::<Shelf>().revision.fetch_add(1, Ordering::Relaxed) + 1;
+    app.emit_to(&screen.label, CHANGED, Snapshot { revision, layout, chips })
+        .map_err(|error| error.to_string())
 }
 
 pub(super) fn remove(app: &AppHandle, label: &str) {
@@ -187,54 +225,138 @@ pub(super) fn remove(app: &AppHandle, label: &str) {
     }
 }
 
+fn publish(app: &AppHandle, screen: &Screen) -> Result<(), String> {
+    if app.get_webview_window(&screen.label).is_none() {
+        let panel_app = app.clone();
+        let panel_source = screen.label.clone();
+        WebviewWindowBuilder::new(app, &screen.label, WebviewUrl::App("minimized-notes.html".into()))
+            .on_new_window(move |url, features| note_panel::build(&panel_app, &panel_source, url, features))
+            .title("最小化した付箋")
+            .inner_size(172.0, 38.0)
+            .decorations(false).resizable(false).transparent(true).shadow(false)
+            .skip_taskbar(true).always_on_top(true).visible(false).focused(false)
+            .build().map_err(|e| e.to_string())?;
+    }
+    refresh(app, screen)
+}
+
+fn park(app: &AppHandle, window: &WebviewWindow, screen: Screen, saved: &SavedChip, defer: bool) -> Result<(), String> {
+    let shelf = app.state::<Shelf>();
+    let mut notes = shelf.notes.lock().unwrap();
+    if notes.iter().any(|note| note.chip.label == window.label()) { return Ok(()); }
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
+    follow::park_note(hwnd)?;
+    let index = notes.partition_point(|note| note.order <= saved.order);
+    let chip = Chip { label: window.label().into(), title: saved.title.clone(), color: saved.color.clone() };
+    notes.insert(index, MinimizedNote { screen: screen.clone(), chip, order: saved.order });
+    drop(notes);
+    if !defer {
+        if let Err(error) = publish(app, &screen) {
+            follow::restore_parked_note(hwnd);
+            remove(app, window.label());
+            return Err(error);
+        }
+    }
+    forget_drag_member(app, &app.state::<AppState>(), window.label());
+    follow::wake();
+    Ok(())
+}
+
+pub(super) fn restore_on_startup(window: &WebviewWindow, path: &str) -> Result<(), String> {
+    let app = window.app_handle().clone();
+    let window = window.clone();
+    let path = path.to_owned();
+    let dispatcher = app.clone();
+    dispatcher.run_on_main_thread(move || {
+        let state = app.state::<AppState>();
+        if state.quit_requested.load(Ordering::SeqCst) || app.get_webview_window(window.label()).is_none() { return; }
+        let saved = state.cfg.lock().unwrap().notes.get(&path)
+            .filter(|note| note.open).and_then(|note| note.minimized.clone());
+        let Some(saved) = saved else { return };
+        let result = (|| {
+            let screen = app.available_monitors().map_err(|e| e.to_string())?.iter()
+                .map(Screen::from_monitor).find(|screen| screen.key == saved.monitor);
+            let screen = match screen {
+                Some(screen) => screen,
+                None => app.primary_monitor().map_err(|e| e.to_string())?.as_ref()
+                    .map(Screen::from_monitor).ok_or("表示できるモニターがありません")?,
+            };
+            let defer = app.state::<Shelf>().starting.load(Ordering::Relaxed);
+            park(&app, &window, screen, &saved, defer)
+        })();
+        if let Err(error) = result {
+            eprintln!("Could not restore note to the minimized shelf: {error}");
+            if window.show().is_ok() {
+                clear_saved(&state, &path);
+            }
+        }
+    }).map_err(|error| error.to_string())
+}
+
+pub(super) fn finish_startup(app: &AppHandle) -> Result<(), String> {
+    let app = app.clone();
+    let dispatcher = app.clone();
+    // This runs after the queued initial restore calls. Keep the new shelf
+    // WebView hidden/uncreated until it can read the complete initial list.
+    dispatcher.run_on_main_thread(move || {
+        let shelf = app.state::<Shelf>();
+        shelf.starting.store(false, Ordering::Relaxed);
+        let screens: HashMap<_, _> = shelf.notes.lock().unwrap().iter()
+            .map(|note| (note.screen.label.clone(), note.screen.clone())).collect();
+        for screen in screens.into_values() {
+            if let Err(error) = publish(&app, &screen) {
+                eprintln!("Could not show restored minimized notes: {error}");
+                for chip in chips(&app, &screen.label) {
+                    let Some(window) = app.get_webview_window(&chip.label) else { continue };
+                    let Ok(hwnd) = window.hwnd() else { continue };
+                    if follow::restore_parked_note(hwnd.0 as usize) {
+                        let state = app.state::<AppState>();
+                        if let Ok(path) = path_of_window(&state, &window) { clear_saved(&state, &path); }
+                        remove(&app, window.label());
+                    }
+                }
+            }
+        }
+    }).map_err(|error| error.to_string())
+}
+
+pub(super) fn clear_saved(state: &AppState, path: &str) {
+    let mut cfg = state.cfg.lock().unwrap();
+    if let Some(note) = cfg.notes.get_mut(path) {
+        if note.minimized.take().is_some() {
+            mark_dirty(state);
+        }
+    }
+}
+
 #[tauri::command]
 pub(super) async fn minimize_note(window: WebviewWindow, title: String, color: String) -> Result<(), String> {
     let app = window.app_handle().clone();
-    path_of_window(&app.state::<AppState>(), &window)?;
+    let path = path_of_window(&app.state::<AppState>(), &window)?;
     let monitor = window.current_monitor().map_err(|e| e.to_string())?
         .ok_or("付箋のあるモニターを取得できません")?;
-    let label = format!("{PREFIX}{}-{}", monitor.position().x, monitor.position().y);
-    let screen = Screen {
-        key: monitor.name().filter(|name| !name.is_empty()).cloned().unwrap_or_else(|| label.clone()),
-        label,
-        work: work_rect(&monitor),
-        scale: monitor.scale_factor(),
-    };
-    let chip = Chip {
-        label: window.label().into(),
-        title: title.chars().take(256).collect(),
-        color: if is_hex_color(&color) { color } else { "#fff3a3".into() },
-    };
+    let screen = Screen::from_monitor(&monitor);
 
-    // Serialize shelf changes with the native visibility update on the UI thread.
+    // Serialize the native visibility update with the shelf entry and saved order.
     let dispatcher = app.clone();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     dispatcher.run_on_main_thread(move || {
         let result = (|| {
-            if app.get_webview_window(&screen.label).is_none() {
-                let panel_app = app.clone();
-                let panel_source = screen.label.clone();
-                WebviewWindowBuilder::new(&app, &screen.label, WebviewUrl::App("minimized-notes.html".into()))
-                    .on_new_window(move |url, features| note_panel::build(&panel_app, &panel_source, url, features))
-                    .title("最小化した付箋")
-                    .inner_size(172.0, 38.0)
-                    .decorations(false).resizable(false).transparent(true).shadow(false)
-                    .skip_taskbar(true).always_on_top(true).visible(false).focused(false)
-                    .build().map_err(|e| e.to_string())?;
-            }
-            if chips(&app, &screen.label).iter().any(|existing| existing.label == chip.label) {
+            let state = app.state::<AppState>();
+            if state.quit_requested.load(Ordering::SeqCst) { return Err("付箋ツールを終了しています".into()); }
+            let shelf = app.state::<Shelf>();
+            if shelf.notes.lock().unwrap().iter().any(|note| note.chip.label == window.label()) {
                 return Ok(());
             }
-            let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
-            follow::park_note(hwnd)?;
-            app.state::<Shelf>().notes.lock().unwrap().push(MinimizedNote { screen: screen.clone(), chip });
-            if let Err(error) = refresh(&app, &screen) {
-                follow::restore_parked_note(hwnd);
-                remove(&app, window.label());
-                return Err(error);
-            }
-            forget_drag_member(&app, &app.state::<AppState>(), window.label());
-            follow::wake();
+            let saved = SavedChip {
+                monitor: screen.key.clone(),
+                order: shelf.next_order.fetch_add(1, Ordering::Relaxed),
+                title: title.chars().take(256).collect(),
+                color: if is_hex_color(&color) { color } else { "#fff3a3".into() },
+            };
+            park(&app, &window, screen, &saved, false)?;
+            state.cfg.lock().unwrap().notes.entry(path).or_default().minimized = Some(saved);
+            mark_dirty(&state);
             Ok(())
         })();
         let _ = send.send(result);
@@ -270,12 +392,13 @@ pub(super) async fn restore_minimized_note(window: WebviewWindow, label: String)
 }
 
 #[tauri::command]
-pub(super) fn minimized_shelf_layout(window: WebviewWindow) -> Result<Layout, String> {
+pub(super) fn minimized_shelf_snapshot(window: WebviewWindow) -> Result<Snapshot, String> {
     if !is_shelf(window.label()) { return Err("最小化した付箋の画面から操作してください".into()); }
     let app = window.app_handle();
-    Ok(current_screen(app, window.label())
-        .map(|screen| appearance(app, &screen))
-        .unwrap_or_default().layout())
+    let revision = app.state::<Shelf>().revision.load(Ordering::Relaxed);
+    let layout = current_screen(app, window.label())
+        .map(|screen| appearance(app, &screen)).unwrap_or_default().layout();
+    Ok(Snapshot { revision, layout, chips: chips(app, window.label()) })
 }
 
 #[derive(Clone, Copy)]
