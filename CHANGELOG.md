@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.22.0
+
+- Right-click the minimized-note shelf to place it on any screen edge and choose an extra-small, small, normal, or large size. Each monitor keeps its own settings.
+- Toggle between a row and overlapping cards from the shelf's right-click menu or marking menu. Click an exposed card to restore that note.
+
 ## 0.21.5
 
 - Copy links to the selected notes as Markdown, with one named link per line. Use the note list, the note context menu, or a marking menu assignment.

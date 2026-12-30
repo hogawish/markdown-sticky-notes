@@ -7,12 +7,19 @@ const notes = document.getElementById("notes");
 const shelfWindow = window.__TAURI__.window.getCurrentWindow();
 const menu = document.getElementById("marking-menu");
 const panel = createNotePanel(invoke, console.error);
+const actions = {
+  restore: "restore_minimized_screen",
+  list: "open_list",
+  toggleStack: "toggle_minimized_stack",
+};
 
 bindMarkingMenu({
   document, window, menu, panel, storage: localStorage, shelf: true,
   canOpen: event => !!event.target.closest("#notes button"),
-  available: action => action === "restore" || action === "list",
-  execute: action => void invoke(action === "restore" ? "restore_minimized_screen" : "open_list").catch(console.error),
+  available: action => Object.hasOwn(actions, action),
+  execute: (action, menuClosed) => {
+    void Promise.resolve(menuClosed).then(() => invoke(actions[action])).catch(console.error);
+  },
   trackPointer: ({x, y}, serial, input) => invoke("track_marking_pointer", {x, y, serial, input, pixelRatio: window.devicePixelRatio}),
   listenMotion: callback => {
     void shelfWindow.listen("sticky-marking-motion", ({payload}) => callback(payload)).catch(console.error);
@@ -28,8 +35,10 @@ function render(chips) {
   notes.replaceChildren(...chips.map(chip => {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = chip.title || "無題";
-    button.title = button.textContent;
+    const title = document.createElement("span");
+    title.textContent = chip.title || "無題";
+    button.title = title.textContent;
+    button.append(title);
     button.style.setProperty("--paper", chip.color);
     button.classList.toggle("dark", isDarkColor(chip.color));
     button.addEventListener("click", async () => {
@@ -48,11 +57,32 @@ notes.addEventListener("contextmenu", async event => {
   catch (error) { console.error(error); }
 });
 
+function applyLayout(layout) {
+  if (notes.classList.contains("vertical") !== layout.vertical) {
+    notes.scrollLeft = 0;
+    notes.scrollTop = 0;
+  }
+  notes.classList.toggle("vertical", layout.vertical);
+  notes.classList.toggle("stacked", layout.stacked);
+  notes.style.setProperty("--chip-width", layout.chip_width + "px");
+  notes.style.setProperty("--chip-height", layout.chip_height + "px");
+  notes.style.setProperty("--chip-step", layout.step + "px");
+  notes.style.setProperty("--chip-font", layout.font_size + "px");
+}
+
 notes.addEventListener("wheel", event => {
-  if (notes.scrollWidth <= notes.clientWidth) return;
-  event.preventDefault();
-  notes.scrollLeft += event.deltaX || event.deltaY;
+  if (notes.classList.contains("vertical")) {
+    if (notes.scrollHeight <= notes.clientHeight) return;
+    event.preventDefault();
+    notes.scrollTop += event.deltaY || event.deltaX;
+  } else {
+    if (notes.scrollWidth <= notes.clientWidth) return;
+    event.preventDefault();
+    notes.scrollLeft += event.deltaX || event.deltaY;
+  }
 }, { passive: false });
 
+await shelfWindow.listen("sticky-shelf-layout", event => applyLayout(event.payload));
 await shelfWindow.listen("sticky-minimized-notes", event => render(event.payload));
+applyLayout(await invoke("minimized_shelf_layout"));
 render(await invoke("minimized_notes"));

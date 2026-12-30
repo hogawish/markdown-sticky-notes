@@ -105,6 +105,8 @@ struct Config {
     /// 付箋のパス → このPCでの状態
     #[serde(default)]
     notes: HashMap<String, NoteState>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    minimized_shelves: HashMap<String, note_shelf::Appearance>,
 }
 
 impl Config {
@@ -2740,6 +2742,8 @@ pub fn run() {
             note_size::reset_note_size,
             note_shelf::minimize_note,
             note_shelf::minimized_notes,
+            note_shelf::minimized_shelf_layout,
+            note_shelf::toggle_minimized_stack,
             note_shelf::restore_minimized_note,
             note_shelf::restore_minimized_screen,
             note_shelf::open_minimized_menu,
