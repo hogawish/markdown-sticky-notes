@@ -82,7 +82,14 @@ notes.addEventListener("wheel", event => {
   }
 }, { passive: false });
 
-await shelfWindow.listen("sticky-shelf-layout", event => applyLayout(event.payload));
-await shelfWindow.listen("sticky-minimized-notes", event => render(event.payload));
-applyLayout(await invoke("minimized_shelf_layout"));
-render(await invoke("minimized_notes"));
+let revision = -1;
+function renderSnapshot(snapshot) {
+  if (snapshot.revision <= revision) return;
+  revision = snapshot.revision;
+  applyLayout(snapshot.layout);
+  render(snapshot.chips);
+}
+
+// A startup reply can arrive after a newer shelf event.
+await shelfWindow.listen("sticky-minimized-shelf", event => renderSnapshot(event.payload));
+renderSnapshot(await invoke("minimized_shelf_snapshot"));
