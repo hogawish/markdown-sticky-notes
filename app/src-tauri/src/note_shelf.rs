@@ -2,17 +2,21 @@ use super::*;
 use std::sync::atomic::AtomicU32;
 use std::sync::mpsc;
 use std::time::Instant;
+use tauri::menu::{CheckMenuItem, Submenu};
 use tauri_plugin_dialog::DialogExt;
 
 const PREFIX: &str = "minimized-notes-";
 const RESTORE_MENU: &str = "restore-minimized:";
 const CHANGED: &str = "sticky-minimized-notes";
+const LAYOUT_CHANGED: &str = "sticky-shelf-layout";
+const LAYOUT_MENU: &str = "shelf-layout:";
 
 pub(super) fn is_shelf(label: &str) -> bool { label.starts_with(PREFIX) }
 
 #[derive(Clone)]
 struct Screen {
     label: String,
+    key: String,
     work: cli::Rect,
     scale: f64,
 }
@@ -60,6 +64,93 @@ fn chips(app: &AppHandle, label: &str) -> Vec<Chip> {
         .collect()
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Edge {
+    Top,
+    #[default]
+    Bottom,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ChipSize {
+    ExtraSmall,
+    Small,
+    #[default]
+    Normal,
+    Large,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Appearance {
+    edge: Edge,
+    size: ChipSize,
+    stacked: bool,
+}
+
+#[derive(Clone, Serialize)]
+pub(super) struct Layout {
+    vertical: bool,
+    stacked: bool,
+    chip_width: usize,
+    chip_height: usize,
+    step: usize,
+    font_size: usize,
+}
+
+impl Appearance {
+    fn layout(self) -> Layout {
+        let vertical = matches!(self.edge, Edge::Left | Edge::Right);
+        let (chip_width, chip_height, font_size, title_height) = match self.size {
+            ChipSize::ExtraSmall => (84, 20, 10, 15),
+            ChipSize::Small => (120, 26, 11, 19),
+            ChipSize::Normal => (160, 30, 12, 21),
+            ChipSize::Large => (212, 38, 14, 24),
+        };
+        let step = match (vertical, self.stacked) {
+            (false, false) => chip_width + 4,
+            (true, false) => chip_height + 4,
+            (false, true) => chip_width / 2,
+            (true, true) => title_height,
+        };
+        Layout { vertical, stacked: self.stacked, chip_width, chip_height, step, font_size }
+    }
+}
+
+impl Layout {
+    fn bounds(&self, screen: &Screen, edge: Edge, count: usize) -> (PhysicalSize<u32>, (i32, i32)) {
+        let px = |value: usize| (value as f64 * screen.scale).round() as i32;
+        let gap = px(8);
+        let additional = count.saturating_sub(1).saturating_mul(self.step);
+        let (width, height) = if self.vertical {
+            (self.chip_width + 8, (self.chip_height + 8).saturating_add(additional))
+        } else {
+            ((self.chip_width + 8).saturating_add(additional), self.chip_height + 8)
+        };
+        let work = &screen.work;
+        let width = px(width).min((work.w - gap * 2).max(1));
+        let height = px(height).min((work.h - gap * 2).max(1));
+        let x = work.x + if edge == Edge::Right { work.w - width - gap } else { gap };
+        let y = work.y + if edge == Edge::Bottom { work.h - height - gap } else { gap };
+        (PhysicalSize::new(width as u32, height as u32), (x, y))
+    }
+}
+
+fn current_screen(app: &AppHandle, label: &str) -> Option<Screen> {
+    app.state::<Shelf>().notes.lock().unwrap().iter()
+        .find(|note| note.screen.label == label)
+        .map(|note| note.screen.clone())
+}
+
+fn appearance(app: &AppHandle, screen: &Screen) -> Appearance {
+    app.state::<AppState>().cfg.lock().unwrap().minimized_shelves
+        .get(&screen.key).copied().unwrap_or_default()
+}
+
 fn refresh(app: &AppHandle, screen: &Screen) -> Result<(), String> {
     let Some(window) = app.get_webview_window(&screen.label) else { return Ok(()) };
     let chips = chips(app, &screen.label);
@@ -70,13 +161,13 @@ fn refresh(app: &AppHandle, screen: &Screen) -> Result<(), String> {
         return Ok(());
     }
 
-    let px = |value: usize| (value as f64 * screen.scale).round() as i32;
-    let gap = px(8);
-    let width = px(chips.len().saturating_mul(164) + 8).min((screen.work.w - gap * 2).max(1));
-    let height = px(38);
-    window.set_size(PhysicalSize::new(width as u32, height as u32)).map_err(|e| e.to_string())?;
+    let appearance = appearance(app, screen);
+    let layout = appearance.layout();
+    let (size, position) = layout.bounds(screen, appearance.edge, chips.len());
+    window.set_size(size).map_err(|e| e.to_string())?;
+    app.emit_to(&screen.label, LAYOUT_CHANGED, layout).map_err(|e| e.to_string())?;
     app.emit_to(&screen.label, CHANGED, chips).map_err(|e| e.to_string())?;
-    follow::place_feedback(native, (screen.work.x + gap, screen.work.y + screen.work.h - height - gap));
+    follow::place_feedback(native, position);
     Ok(())
 }
 
@@ -102,8 +193,10 @@ pub(super) async fn minimize_note(window: WebviewWindow, title: String, color: S
     path_of_window(&app.state::<AppState>(), &window)?;
     let monitor = window.current_monitor().map_err(|e| e.to_string())?
         .ok_or("付箋のあるモニターを取得できません")?;
+    let label = format!("{PREFIX}{}-{}", monitor.position().x, monitor.position().y);
     let screen = Screen {
-        label: format!("{PREFIX}{}-{}", monitor.position().x, monitor.position().y),
+        key: monitor.name().filter(|name| !name.is_empty()).cloned().unwrap_or_else(|| label.clone()),
+        label,
         work: work_rect(&monitor),
         scale: monitor.scale_factor(),
     };
@@ -177,21 +270,126 @@ pub(super) async fn restore_minimized_note(window: WebviewWindow, label: String)
 }
 
 #[tauri::command]
+pub(super) fn minimized_shelf_layout(window: WebviewWindow) -> Result<Layout, String> {
+    if !is_shelf(window.label()) { return Err("最小化した付箋の画面から操作してください".into()); }
+    let app = window.app_handle();
+    Ok(current_screen(app, window.label())
+        .map(|screen| appearance(app, &screen))
+        .unwrap_or_default().layout())
+}
+
+#[derive(Clone, Copy)]
+enum Preference {
+    Edge(Edge),
+    Size(ChipSize),
+    Stack(bool),
+    ToggleStack,
+}
+
+fn update_appearance(app: &AppHandle, label: &str, preference: Preference) -> Result<(), String> {
+    let dispatcher = app.clone();
+    let app = app.clone();
+    let label = label.to_owned();
+    dispatcher.run_on_main_thread(move || {
+        let Some(screen) = current_screen(&app, &label) else { return };
+        let state = app.state::<AppState>();
+        {
+            let mut cfg = state.cfg.lock().unwrap();
+            let appearance = cfg.minimized_shelves.entry(screen.key.clone()).or_default();
+            let previous = *appearance;
+            match preference {
+                Preference::Edge(edge) => appearance.edge = edge,
+                Preference::Size(size) => appearance.size = size,
+                Preference::Stack(stacked) => appearance.stacked = stacked,
+                Preference::ToggleStack => appearance.stacked = !appearance.stacked,
+            }
+            if previous == *appearance { return; }
+        }
+        mark_dirty(&state);
+        if let Err(error) = refresh(&app, &screen) {
+            eprintln!("Could not update minimized notes: {error}");
+        }
+    }).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub(super) fn toggle_minimized_stack(window: WebviewWindow) -> Result<(), String> {
+    if !is_shelf(window.label()) { return Err("最小化した付箋の画面から操作してください".into()); }
+    update_appearance(window.app_handle(), window.label(), Preference::ToggleStack)
+}
+
+fn preference_menu(
+    window: &WebviewWindow,
+    title: &str,
+    options: &[(&str, &str, bool)],
+) -> tauri::Result<Submenu<tauri::Wry>> {
+    let app = window.app_handle();
+    let submenu = Submenu::new(app, title, true)?;
+    for &(id, text, checked) in options {
+        let id = format!("{LAYOUT_MENU}{id}:{}", window.label());
+        let item = CheckMenuItem::with_id(app, id, text, true, checked, None::<&str>)?;
+        submenu.append(&item)?;
+    }
+    Ok(submenu)
+}
+
+#[tauri::command]
 pub(super) async fn open_minimized_menu(window: WebviewWindow) -> Result<(), String> {
-    if minimized_notes(window.clone())?.len() < 2 { return Ok(()); }
-    let restore = MenuItem::with_id(
-        window.app_handle(), format!("{RESTORE_MENU}{}", window.label()),
-        "この画面の付箋をすべて戻す", true, None::<&str>,
-    ).map_err(|e| e.to_string())?;
-    let menu = Menu::with_items(window.app_handle(), &[&restore]).map_err(|e| e.to_string())?;
-    window.popup_menu(&menu).map_err(|e| e.to_string())
+    let app = window.app_handle();
+    let Some(screen) = current_screen(app, window.label()) else { return Ok(()) };
+    let prefs = appearance(app, &screen);
+    let result = (|| {
+        let restore = MenuItem::with_id(
+            app, format!("{RESTORE_MENU}{}", window.label()),
+            "この画面の付箋をすべて戻す", chips(app, window.label()).len() >= 2, None::<&str>,
+        )?;
+        let edge = preference_menu(&window, "位置", &[
+            ("top", "上", prefs.edge == Edge::Top),
+            ("bottom", "下", prefs.edge == Edge::Bottom),
+            ("left", "左", prefs.edge == Edge::Left),
+            ("right", "右", prefs.edge == Edge::Right),
+        ])?;
+        let size = preference_menu(&window, "大きさ", &[
+            ("extra-small", "極小", prefs.size == ChipSize::ExtraSmall),
+            ("small", "小", prefs.size == ChipSize::Small),
+            ("normal", "標準", prefs.size == ChipSize::Normal),
+            ("large", "大", prefs.size == ChipSize::Large),
+        ])?;
+        let arrangement = preference_menu(&window, "並べ方", &[
+            ("row", "並べる", !prefs.stacked),
+            ("stack", "重ねる", prefs.stacked),
+        ])?;
+        let menu = Menu::with_items(app, &[&restore, &edge, &size, &arrangement])?;
+        window.popup_menu(&menu)
+    })();
+    result.map_err(|e| e.to_string())
 }
 
 pub(super) fn on_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
-    let Some(screen) = event.id().as_ref().strip_prefix(RESTORE_MENU) else { return };
-    let notes = chips(app, screen);
-    let app = app.clone();
-    std::thread::spawn(move || restore_screen(&app, notes));
+    let id = event.id().as_ref();
+    if let Some(screen) = id.strip_prefix(RESTORE_MENU) {
+        let notes = chips(app, screen);
+        let app = app.clone();
+        std::thread::spawn(move || restore_screen(&app, notes));
+        return;
+    }
+    let Some((option, label)) = id.strip_prefix(LAYOUT_MENU).and_then(|id| id.split_once(':')) else { return };
+    let preference = match option {
+        "top" => Preference::Edge(Edge::Top),
+        "bottom" => Preference::Edge(Edge::Bottom),
+        "left" => Preference::Edge(Edge::Left),
+        "right" => Preference::Edge(Edge::Right),
+        "extra-small" => Preference::Size(ChipSize::ExtraSmall),
+        "small" => Preference::Size(ChipSize::Small),
+        "normal" => Preference::Size(ChipSize::Normal),
+        "large" => Preference::Size(ChipSize::Large),
+        "row" => Preference::Stack(false),
+        "stack" => Preference::Stack(true),
+        _ => return,
+    };
+    if let Err(error) = update_appearance(app, label, preference) {
+        eprintln!("Could not update minimized notes: {error}");
+    }
 }
 
 #[tauri::command]
@@ -297,4 +495,35 @@ pub(super) fn report_minimized_selection(window: WebviewWindow, id: u32, ok: boo
     let title = title.chars().filter(|c| !c.is_control()).take(80).collect();
     app.state::<Shelf>().record(id, window.label(), ok, title);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimized_stack_bounds_follow_work_area_and_scale() {
+        let screen = Screen {
+            label: "fixture".into(),
+            key: "fixture".into(),
+            work: cli::Rect { x: -1200, y: 30, w: 1200, h: 750 },
+            scale: 1.5,
+        };
+        let normal = Appearance::default();
+        assert_eq!(normal.layout().bounds(&screen, normal.edge, 3),
+            (PhysicalSize::new(744, 57), (-1188, 711)));
+
+        let stack = Appearance { stacked: true, ..normal };
+        assert_eq!(stack.layout().bounds(&screen, stack.edge, 3),
+            (PhysicalSize::new(492, 57), (-1188, 711)));
+
+        let right = Appearance { edge: Edge::Right, size: ChipSize::Large, ..stack };
+        assert_eq!(right.layout().bounds(&screen, right.edge, 3),
+            (PhysicalSize::new(330, 141), (-342, 42)));
+        assert_eq!(right.layout().bounds(&screen, right.edge, 100).0.height, 726);
+
+        let compact = Appearance { size: ChipSize::ExtraSmall, ..stack };
+        assert_eq!(compact.layout().bounds(&screen, compact.edge, 3),
+            (PhysicalSize::new(264, 42), (-1188, 726)));
+    }
 }

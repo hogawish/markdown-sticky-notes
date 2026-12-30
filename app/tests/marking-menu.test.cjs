@@ -37,8 +37,10 @@ test("the shelf shares the trigger but keeps a separate four-direction layout", 
   };
   const storage = {getItem: key => JSON.stringify(values[key])};
   assert.deepEqual(readMarkingMenu(storage, true), {
-    mode: 4, trigger: "middle", up: "list", right: "none", down: "restore", left: "none",
+    mode: 4, trigger: "middle", up: "list", right: "toggleStack", down: "restore", left: "none",
   });
+  values["sticky.shelfMarkingMenu"].right = "none";
+  assert.equal(readMarkingMenu(storage, true).right, "none");
   assert.equal(readMarkingMenu(storage).up, "pin");
 });
 

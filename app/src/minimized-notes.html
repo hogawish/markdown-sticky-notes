@@ -7,8 +7,26 @@
   <link rel="stylesheet" href="./styles.css">
   <style>
     html, body { margin: 0; background: transparent; overflow: hidden; }
-    #notes { box-sizing: border-box; display: flex; gap: 4px; padding: 4px; height: 100vh; overflow: auto hidden; scrollbar-width: none; }
-    #notes button { flex: 0 0 160px; min-width: 0; padding: 0 10px; border: 1px solid #0005; border-radius: 6px; background: var(--paper); color: #202020; font: 600 12px system-ui; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; cursor: pointer; }
+    #notes {
+      --chip-width: 160px; --chip-height: 30px; --chip-step: 164px; --chip-font: 12px;
+      box-sizing: border-box; display: flex; gap: 4px; padding: 4px;
+      height: 100vh; overflow: auto hidden; scrollbar-width: none;
+    }
+    #notes.vertical { flex-direction: column; overflow: hidden auto; }
+    #notes.stacked { gap: 0; }
+    #notes button {
+      position: relative; flex: none; box-sizing: border-box;
+      display: flex; align-items: center; justify-content: center;
+      width: var(--chip-width); height: var(--chip-height); padding: 0 7px;
+      border: 1px solid #0005; border-radius: 6px; cursor: pointer;
+      background: var(--paper); color: #202020; font: 600 var(--chip-font) system-ui;
+    }
+    #notes button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #notes.stacked button { justify-content: flex-start; }
+    #notes.stacked:not(.vertical) button + button { margin-inline-start: calc(var(--chip-step) - var(--chip-width)); }
+    #notes.stacked:not(.vertical) button:not(:last-child) span { max-width: calc(var(--chip-step) - 14px); }
+    #notes.stacked.vertical button { align-items: flex-start; padding-block-start: 1px; }
+    #notes.stacked.vertical button + button { margin-block-start: calc(var(--chip-step) - var(--chip-height)); }
     #notes button.dark { color: white; border-color: #fff7; }
     #notes button:hover { filter: brightness(0.93); }
     #notes button:focus-visible { outline: 2px solid #3573c2; outline-offset: -3px; }

@@ -29,8 +29,10 @@ const defaults = {
   "up-right": "color", "down-right": "duplicate", "down-left": "layers", "up-left": "size",
 };
 const storageKey = "sticky.markingMenu";
-const shelfActions = {none: "なし", restore: "この画面の付箋をすべて戻す", list: "付箋一覧"};
-const shelfDefaults = {up: "restore", right: "none", down: "none", left: "list"};
+const shelfActions = {
+  none: "なし", restore: "この画面の付箋をすべて戻す", list: "付箋一覧", toggleStack: "重ねる／並べる",
+};
+const shelfDefaults = {up: "restore", right: "toggleStack", down: "none", left: "list"};
 const shelfKey = "sticky.shelfMarkingMenu";
 
 export function readMarkingMenu(storage, shelf = false) {
