@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.2
+
+- Offset new approval cards when their opening position overlaps an existing sticky note, so earlier note titles remain accessible.
+
 ## 0.23.1
 
 - Before importing a ZIP with more than 1,000 entries or over 256 MiB of estimated expanded data, show its size and let the user continue or cancel. Also ask when the expanded size is unknown.

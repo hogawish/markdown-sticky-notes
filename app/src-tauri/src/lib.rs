@@ -29,6 +29,7 @@ use tauri::{
 
 // ---------------------------------------------------------------- ローカル設定
 mod cli;
+mod approval_placement;
 mod attachments;
 mod chrome_registration;
 mod follow;
@@ -570,6 +571,13 @@ fn open_window_with(
         .count() as i32;
     let pin = req.and_then(|r| r.pin).unwrap_or(ns.pin);
     let restore_to_shelf = restore_key.is_some() && ns.minimized.is_some();
+    let requested = req.is_some_and(|r| !r.placement.is_keep());
+    let place_approval = initial_attachment.is_none() && !restore_to_shelf && !requested
+        && APPROVAL_PARENT_ALIVE.load(Ordering::SeqCst)
+        && env::var("BKSF_LIVE_APPROVAL").ok()
+            .and_then(|payload| serde_json::from_str::<LiveApprovalCard>(&payload).ok())
+            .and_then(|card| card.note.canonicalize().ok())
+            .as_deref() == Some(path);
 
     let panel_app = app.clone();
     let panel_source = label.clone();
@@ -582,15 +590,15 @@ fn open_window_with(
         .decorations(false)
         .skip_taskbar(true)
         .always_on_top(pin)
-        .visible(initial_attachment.is_none() && !restore_to_shelf)
-        .focused(focus && initial_attachment.is_none() && !restore_to_shelf)
+        .visible(initial_attachment.is_none() && !restore_to_shelf && !place_approval)
+        .focused(focus && initial_attachment.is_none() && !restore_to_shelf && !place_approval)
         .build()
         .map_err(|e| e.to_string())?;
 
+    approval_placement::mark_note(&w);
     note_recovery::watch_failures(&w, &st.cfg_path);
     // 外から位置の指示があれば、それを使う。無ければ、保存した位置・大きさを戻す
     // (画面の外なら、右上から少しずつずらして置く)
-    let requested = req.is_some_and(|r| !r.placement.is_keep());
     if let Some((source, work_area)) = initial_attachment {
         // Select the target monitor before setting a physical size, then show.
         let place = (|| {
@@ -637,6 +645,17 @@ fn open_window_with(
             }
         }
         note_size::restore_saved(&w, &ns);
+        if place_approval {
+            approval_placement::avoid_open_notes(&w);
+            if let Err(error) = w.show() {
+                let _ = w.destroy();
+                st.labels.lock().unwrap().remove(&label);
+                return Err(error.to_string());
+            }
+            if focus {
+                let _ = w.set_focus();
+            }
+        }
     }
     {
         let mut c = st.cfg.lock().unwrap();
