@@ -5,11 +5,27 @@ use std::{
     path::Path,
 };
 use tauri::{Manager, State, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tempfile::NamedTempFile;
 use zip::ZipArchive;
 
 use super::{AppState, MAX_NOTE_BYTES, attachments, make_id, registered_dir};
+
+const WARN_ENTRY_COUNT: usize = 1_000;
+const MIB: u128 = 1024 * 1024;
+const WARN_EXPANDED_BYTES: u128 = 256 * MIB;
+
+fn large_zip_warning(entries: usize, expanded_bytes: Option<u128>) -> Option<String> {
+    if entries <= WARN_ENTRY_COUNT && expanded_bytes.is_some_and(|bytes| bytes <= WARN_EXPANDED_BYTES) {
+        return None;
+    }
+    let expanded = expanded_bytes
+        .map(|bytes| format!("約 {} MiB", bytes.div_ceil(MIB)))
+        .unwrap_or_else(|| "不明".to_owned());
+    Some(format!(
+        "ZIP内の項目数は {entries} 件、展開後のサイズは {expanded} です。\n取り込みに時間や空き容量が必要になる場合があります。続けますか？"
+    ))
+}
 
 fn stage(folder: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
     let mut file = NamedTempFile::new_in(folder)?;
@@ -17,9 +33,12 @@ fn stage(folder: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
     Ok(file)
 }
 
-fn unpack(source: &Path, folder: &Path, writes: &std::sync::Mutex<()>) -> Result<usize, String> {
+fn open_zip(source: &Path) -> Result<ZipArchive<File>, String> {
     let file = File::open(source).map_err(|error| error.to_string())?;
-    let mut archive = ZipArchive::new(file).map_err(|error| error.to_string())?;
+    ZipArchive::new(file).map_err(|error| error.to_string())
+}
+
+fn unpack(mut archive: ZipArchive<File>, folder: &Path, writes: &std::sync::Mutex<()>) -> Result<usize, String> {
     let mut notes = Vec::new();
     let mut images: BTreeMap<String, (String, NamedTempFile)> = BTreeMap::new();
     for index in 0..archive.len() {
@@ -88,9 +107,21 @@ pub(super) async fn import_notes(
     let source = source.into_path().map_err(|error| error.to_string())?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let archive = open_zip(&source)?;
+        if let Some(message) = large_zip_warning(archive.len(), archive.decompressed_size()) {
+            let confirmed = window.dialog().message(message)
+                .title("大きなZIPの取り込み")
+                .kind(MessageDialogKind::Warning)
+                .parent(&window)
+                .buttons(MessageDialogButtons::OkCancelCustom("取り込む".into(), "キャンセル".into()))
+                .blocking_show();
+            if !confirmed {
+                return Ok(None);
+            }
+        }
         let state = app.state::<AppState>();
         let folder = registered_dir(&state, &folder)?;
-        unpack(&source, &folder, &state.writes).map(Some)
+        unpack(archive, &folder, &state.writes).map(Some)
     }).await.map_err(|error| error.to_string())?
 }
 
@@ -99,6 +130,32 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
     use zip::{ZipWriter, write::SimpleFileOptions};
+
+    #[test]
+    fn warns_for_many_entries_or_large_expanded_size() {
+        assert!(large_zip_warning(WARN_ENTRY_COUNT, Some(WARN_EXPANDED_BYTES)).is_none());
+        assert!(large_zip_warning(WARN_ENTRY_COUNT + 1, Some(0)).is_some());
+        assert!(large_zip_warning(1, Some(WARN_EXPANDED_BYTES + 1)).is_some());
+        assert!(large_zip_warning(1, None).is_some());
+    }
+
+    #[test]
+    fn rejects_executable_entries_without_installing_notes() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("notes");
+        fs::create_dir(&folder).unwrap();
+        let source = root.path().join("fixture.zip");
+        let mut archive = ZipWriter::new(File::create(&source).unwrap());
+        archive.start_file("note.md", SimpleFileOptions::default()).unwrap();
+        archive.write_all(b"Example note").unwrap();
+        archive.start_file("attachments/unsupported.exe", SimpleFileOptions::default()).unwrap();
+        archive.write_all(b"Fixture only").unwrap();
+        archive.finish().unwrap();
+
+        let result = unpack(open_zip(&source).unwrap(), &folder, &Mutex::new(()));
+        assert!(result.is_err());
+        assert!(fs::read_dir(&folder).unwrap().next().is_none());
+    }
 
     #[test]
     fn imports_multiple_groups_without_overwriting_destination_notes() {
@@ -117,7 +174,9 @@ mod tests {
             archive.write_all(png).unwrap();
         }
         archive.finish().unwrap();
-        assert_eq!(unpack(&source, &folder, &Mutex::new(())).unwrap(), 2);
+        let archive = open_zip(&source).unwrap();
+        assert!(large_zip_warning(archive.len(), archive.decompressed_size()).is_none());
+        assert_eq!(unpack(archive, &folder, &Mutex::new(())).unwrap(), 2);
         assert_eq!(fs::read(&existing).unwrap(), b"existing note");
         assert_eq!(fs::read(folder.join("attachments/Image.png")).unwrap(), png);
         let imported = fs::read_dir(&folder).unwrap().flatten().filter(|entry| {
