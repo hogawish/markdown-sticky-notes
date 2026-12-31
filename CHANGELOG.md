@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.1
+
+- Before importing a ZIP with more than 1,000 entries or over 256 MiB of estimated expanded data, show its size and let the user continue or cancel. Also ask when the expanded size is unknown.
+
 ## 0.23.0
 
 - Trial: optionally enable one-request approval cards for local Codex and Claude Code shell approvals. Hooks are disabled by default and require per-workspace setup.
