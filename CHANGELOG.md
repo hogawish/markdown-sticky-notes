@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.0
+
+- Trial: optionally enable one-request approval cards for local Codex and Claude Code shell approvals. Hooks are disabled by default and require per-workspace setup.
+- Keep the card available when opening its chat. Close it on timeout or host cancellation. An updated Claude notification hook avoids a second notification for one matching live card.
+
 ## 0.22.1
 
 - Restore minimized notes to their shelves after restarting, in the same order and with the saved layout.
