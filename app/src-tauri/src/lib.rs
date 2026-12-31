@@ -1336,6 +1336,105 @@ fn only_existing_conversation_and_channel_links_can_open() {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+struct LiveApprovalCard {
+    note: PathBuf,
+    command: String,
+    tool: String,
+    link: Option<String>,
+    expires_at_ms: u64,
+}
+
+static APPROVAL_PARENT_ALIVE: AtomicBool = AtomicBool::new(false);
+
+fn watch_approval_parent(app: &AppHandle) {
+    if env::var("STICKY_NO_SINGLE").as_deref() != Ok("1") { return; }
+    let Ok(payload) = env::var("BKSF_LIVE_APPROVAL") else { return };
+    let Ok(card) = serde_json::from_str::<LiveApprovalCard>(&payload) else { return };
+    APPROVAL_PARENT_ALIVE.store(true, Ordering::SeqCst);
+
+    // The parent keeps an inherited pipe open while its request is pending.
+    // A host that cancels the hook releases the last writer, even on Windows.
+    let owner = app.clone();
+    std::thread::spawn(move || {
+        let mut eof = [0u8; 1];
+        let _ = std::io::stdin().read(&mut eof);
+        APPROVAL_PARENT_ALIVE.store(false, Ordering::SeqCst);
+        owner.exit(0);
+    });
+    let deadline = app.clone();
+    std::thread::spawn(move || {
+        let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+        std::thread::sleep(Duration::from_millis(card.expires_at_ms.saturating_sub(now).min(60_000)));
+        APPROVAL_PARENT_ALIVE.store(false, Ordering::SeqCst);
+        deadline.exit(0);
+    });
+}
+
+// The hook starts a dedicated process with this request and a private stdout
+// pipe. Markdown and ordinary app invocations cannot supply a decision.
+#[tauri::command]
+fn live_approval_card(window: WebviewWindow, decision: Option<String>) -> Result<Option<LiveApprovalCard>, String> {
+    if let Ok(payload) = env::var("BKSF_LIVE_APPROVAL") {
+        let card: LiveApprovalCard = serde_json::from_str(&payload).map_err(|error| error.to_string())?;
+        let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+        if !APPROVAL_PARENT_ALIVE.load(Ordering::SeqCst) || now >= card.expires_at_ms {
+            return Err("この承認要求は終了しています".into());
+        }
+        let state = window.app_handle().state::<AppState>();
+        let path = path_of_window(&state, &window).ok().and_then(|path| fs::canonicalize(path).ok());
+        if path.is_none() || path != fs::canonicalize(&card.note).ok() {
+            return Ok(None);
+        }
+        if let Some(decision) = decision {
+            if decision == "ready" {
+                let mut output = std::io::stdout().lock();
+                writeln!(output, "BKSF_READY").and_then(|_| output.flush()).map_err(|error| error.to_string())?;
+                return Ok(None);
+            }
+            static ANSWERED: AtomicBool = AtomicBool::new(false);
+            if !matches!(decision.as_str(), "allow" | "deny") {
+                return Err("この操作は選べません".into());
+            }
+            if ANSWERED.swap(true, Ordering::SeqCst) {
+                return Err("この要求は回答済みです".into());
+            }
+            let mut output = std::io::stdout().lock();
+            writeln!(output, "BKSF_DECISION:{decision}").and_then(|_| output.flush())
+                .map_err(|error| error.to_string())?;
+            window.app_handle().exit(0);
+        }
+        return Ok(Some(card));
+    }
+    Ok(None)
+}
+
+// Isolated trial only. A release build exposes no decisions.
+#[tauri::command]
+fn approval_card_trial(window: WebviewWindow, decision: Option<String>) -> Result<bool, String> {
+    #[cfg(debug_assertions)]
+    if let Some(receipt) = env::var_os("BKSF_APPROVAL_TRIAL_RECEIPT").map(PathBuf::from) {
+        let state = window.app_handle().state::<AppState>();
+        let Some(run) = receipt.parent() else { return Ok(false) };
+        let path = path_of_window(&state, &window).ok().and_then(|path| PathBuf::from(path).canonicalize().ok());
+        if path.is_none() || path != run.join("approval.md").canonicalize().ok() || receipt.exists() {
+            return Ok(false);
+        }
+        if let Some(decision) = decision {
+            if !matches!(decision.as_str(), "allow" | "deny") {
+                return Err("この操作は選べません".into());
+            }
+            let mut file = fs::OpenOptions::new().write(true).create_new(true).open(receipt)
+                .map_err(|error| error.to_string())?;
+            file.write_all(decision.as_bytes()).map_err(|error| error.to_string())?;
+            window.app_handle().exit(0);
+        }
+        return Ok(true);
+    }
+    let _ = (window, decision);
+    Ok(false)
+}
+
 #[tauri::command]
 async fn open_app_link(app: AppHandle, window: WebviewWindow, uri: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
@@ -2578,6 +2677,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            watch_approval_parent(app.handle());
             let cfg_path = config_path(app.handle());
             let mut cfg = load_cfg(&cfg_path);
             if cfg.folders.is_empty() && cfg.removed_folders.is_empty() {
@@ -2713,6 +2813,8 @@ pub fn run() {
             list_notes,
             open_note_window,
             open_app_link,
+            approval_card_trial,
+            live_approval_card,
             file_links::reveal_file_link,
             new_note,
             add_folder,

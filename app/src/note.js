@@ -1402,6 +1402,38 @@ window.__TAURI__.window.getCurrentWindow().listen("sticky-organize-selection", (
   if (!archived) return archiveSafely(true);
 }).catch(error => setStatus("一括整理の準備に失敗しました: " + error));
 
+async function showApprovalCardTrial(body) {
+  const live = await invoke("live_approval_card").catch(() => null);
+  if (!live && !(await invoke("approval_card_trial").catch(() => false))) return;
+  const command = live ? "live_approval_card" : "approval_card_trial";
+  const card = $("approval-card-trial");
+  if (live) {
+    $("approval-live-command").textContent = live.command;
+    $("approval-live-command").hidden = false;
+  }
+  const choices = [...card.querySelectorAll("[data-trial-decision]")];
+  for (const button of choices) {
+    button.addEventListener("click", async event => {
+      if (live && !event.isTrusted) return;
+      choices.forEach(choice => { choice.disabled = true; });
+      try { await invoke(command, {decision: button.dataset.trialDecision}); }
+      catch (error) { setStatus(String(error)); }
+      finally { choices.forEach(choice => { choice.disabled = false; }); }
+    });
+  }
+  const source = live ? live.link : body.match(/\]\((codex:\/\/threads\/[^\s)]+|claude:\/\/claude\.ai\/[^\s)]+)\)/)?.[1];
+  const chat = $("approval-trial-chat");
+  chat.disabled = !source;
+  if (source) chat.addEventListener("click", async event => {
+    if (live && !event.isTrusted) return;
+    try {
+      await invoke("open_app_link", {uri: source});
+    } catch (error) { setStatus(String(error)); }
+  });
+  card.hidden = false;
+  if (live) void invoke(command, {decision: "ready"}).catch(setStatus);
+}
+
 (async () => {
   try {
     const n = await invoke("note_init");
@@ -1411,6 +1443,7 @@ window.__TAURI__.window.getCurrentWindow().listen("sticky-organize-selection", (
     loadNoteDisplay();
     loadToolbarPosition();
     ed.setText(n.body);
+    void showApprovalCardTrial(n.body);
     $("editor").inert = false;
     const savedFolds = loadFolds();
     lastFolds = JSON.stringify(savedFolds);

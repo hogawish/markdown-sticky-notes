@@ -444,3 +444,78 @@ dialog::backdrop { background: #0005; }
   position: static; margin: 0; border-radius: 0; width: 100%; max-height: none;
 }
 .note-menu-panel > .cm-link-pop input { flex: 1; }
+
+#approval-card-trial {
+  --approval-accent: #17665d;
+  --approval-accent-hover: #10534c;
+  --approval-on-accent: #fff;
+  --approval-surface: color-mix(in srgb, var(--paper) 34%, #fff);
+  --approval-border: color-mix(in srgb, var(--ink) 18%, transparent);
+  flex-shrink: 0;
+  margin: 3px 8px 5px;
+  padding: 8px 9px;
+  color: var(--ink);
+  background: var(--approval-surface);
+  border: 1px solid var(--approval-border);
+  border-radius: 9px;
+}
+body.note[data-dark-paper="true"] #approval-card-trial {
+  --approval-accent: #a7e2d5;
+  --approval-accent-hover: #c5efe7;
+  --approval-on-accent: #12332e;
+  --approval-surface: color-mix(in srgb, var(--paper) 86%, #fff);
+  --approval-border: color-mix(in srgb, var(--ink) 29%, transparent);
+}
+#approval-card-trial strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 650;
+}
+#approval-card-trial strong::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--approval-accent);
+}
+.approval-trial-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 6px;
+  margin-top: 7px;
+}
+#approval-card-trial button {
+  min-height: 29px;
+  padding: 3px 9px;
+  color: inherit;
+  border: 1px solid var(--approval-border);
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+#approval-card-trial button[data-trial-decision="allow"] {
+  color: var(--approval-on-accent);
+  background: var(--approval-accent);
+  border-color: transparent;
+}
+#approval-card-trial button[data-trial-decision="allow"]:hover:enabled { background: var(--approval-accent-hover); }
+#approval-card-trial button[data-trial-decision="deny"]:hover:enabled {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+#approval-card-trial #approval-trial-chat {
+  margin-inline-start: auto;
+  padding-inline: 4px;
+  color: var(--approval-accent);
+  border-color: transparent;
+  font-weight: 550;
+}
+#approval-trial-chat::after { content: "↗"; margin-inline-start: 4px; }
+#approval-trial-chat:hover:enabled { text-decoration: underline; }
+#approval-card-trial button:focus-visible { outline: 2px solid var(--approval-accent); outline-offset: 2px; }
+#approval-card-trial button:disabled { opacity: .5; cursor: default; }
+
+#approval-live-command { max-height: 5em; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; margin: 6px 0; font: 12px/1.4 ui-monospace, monospace; }

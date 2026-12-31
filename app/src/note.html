@@ -71,6 +71,15 @@
     <button id="keep-mine">自分の内容で上書き</button>
     <button id="take-theirs">相手の内容を取り込む</button>
   </div>
+  <section id="approval-card-trial" aria-label="承認待ちの試験" hidden>
+    <strong>承認待ち（試験）</strong>
+    <pre id="approval-live-command" tabindex="0" hidden></pre>
+    <div class="approval-trial-actions">
+      <button type="button" data-trial-decision="allow">今回だけ許可</button>
+      <button type="button" data-trial-decision="deny">拒否</button>
+      <button type="button" id="approval-trial-chat">チャットを開いて確認</button>
+    </div>
+  </section>
   <div id="editor"></div>
   <div id="marking-menu" class="marking-grid" role="group" aria-label="マウスメニュー" hidden>
     <button type="button" data-direction="up"></button>

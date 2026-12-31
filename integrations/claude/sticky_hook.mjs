@@ -232,6 +232,28 @@ async function end(session, kind, why, onlySubs) {
   });
 }
 
+// An opt-in presentation claim suppresses only the matching legacy
+// shell notification. It never authorizes a command.
+function approvalCardIsVisible(session, message) {
+  const directory = process.env.BKSF_APPROVAL_PRESENTATIONS;
+  const tool = /^Claude needs your permission to use (Bash|PowerShell)[.!]?$/.exec(oneLine(message))?.[1];
+  if (!directory || !tool) return false;
+  const prefix = crypto.createHash('sha256').update(session,'utf8').digest('hex') + '-claude-';
+  const now = Date.now();
+  try {
+    return fs.readdirSync(directory).filter(name => name.startsWith(prefix) && name.endsWith('.json')).filter(name => {
+      try {
+        const state = JSON.parse(fs.readFileSync(path.join(directory,name),'utf8'));
+        if (state.session !== session || state.tool !== tool ||
+            state.expiresAt <= now || state.expiresAt > now + 45000 ||
+            !Number.isSafeInteger(state.ownerPid) || state.ownerPid <= 0) return false;
+        process.kill(state.ownerPid, 0);
+        return true;
+      } catch { return false; }
+    }).length === 1;
+  } catch { return false; }
+}
+
 // ---- event → action
 async function main() {
   if (['--set-link', '--set-link-if-missing'].includes(argv[0])) {
@@ -257,6 +279,7 @@ async function main() {
     case 'Notification': {
       const type = ev.notification_type || '';
       if (type && !/^(permission_prompt|elicitation_dialog|elicitation_url_dialog)$/.test(type)) return;
+      if (type === 'permission_prompt' && approvalCardIsVisible(session, ev.message)) break;
       const headline = type === 'permission_prompt' ? '実行の許可待ち' : '入力待ち';
       await begin(session, 'reply', 'permission', headline, oneLine(ev.message));
       break;
