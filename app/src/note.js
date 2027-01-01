@@ -1442,7 +1442,8 @@ async function showDecisionQuestion() {
   const text = $("decision-text");
   const send = $("decision-send");
   const buttons = [...form.querySelectorAll("button")];
-  $("decision-topic").textContent = question.topic === "pull_request" ? "判断待ち · PR送信" : "判断待ち · 設計確認";
+  const topicLabels = {pull_request: "判断待ち · PR送信", design: "判断待ち · 設計確認"};
+  $("decision-topic").textContent = topicLabels[question.topic] ?? "判断待ち";
   $("decision-prompt").textContent = question.question;
   $("decision-context").textContent = question.context || "";
   $("decision-context").hidden = !question.context;

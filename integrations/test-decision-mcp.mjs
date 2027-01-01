@@ -51,6 +51,13 @@ assert(!claude.received.some(message => message.id === 3));
 call(codex, 4, ['design'], 'Invalid topic');
 await tick();
 assert.equal(codex.received.at(-1).error.code, -32602);
+call(codex, 5, undefined, '次の候補をどれにしますか？');
+call(claude, 5, 'scheduling', '来週に変更しますか？');
+await tick();
+assert.equal(codex.active.at(-1).question.topic, 'general');
+assert.equal(claude.active.at(-1).question.topic, 'general');
+assert.match(questionMarkdown(claude.active.at(-1).question, 'fixture', '2026-01-01T00:00:00Z'),
+  /title: "判断待ち"/);
 codex.input.end();
 claude.input.end();
 

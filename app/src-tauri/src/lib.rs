@@ -1370,7 +1370,7 @@ static CARD_PARENT_ALIVE: AtomicBool = AtomicBool::new(false);
 fn watch_card_parent(app: &AppHandle) {
     if env::var("STICKY_NO_SINGLE").as_deref() != Ok("1") { return; }
     let expiry = match env::var("BKSF_LIVE_APPROVAL") {
-        Ok(payload) => serde_json::from_str::<LiveApprovalCard>(&payload).ok().map(|card| card.expires_at_ms),
+        Ok(payload) => serde_json::from_str::<LiveApprovalCard>(&payload).ok().map(|card| Some(card.expires_at_ms)),
         Err(_) => decision_question::initialize(),
     };
     let Some(expiry) = expiry else { return };
@@ -1385,6 +1385,7 @@ fn watch_card_parent(app: &AppHandle) {
         CARD_PARENT_ALIVE.store(false, Ordering::SeqCst);
         owner.exit(0);
     });
+    let Some(expiry) = expiry else { return };
     let deadline = app.clone();
     std::thread::spawn(move || {
         let now = chrono::Utc::now().timestamp_millis().max(0) as u64;

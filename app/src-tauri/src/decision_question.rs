@@ -12,7 +12,7 @@ use super::{AppState, CARD_PARENT_ALIVE, path_of_window};
 
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "snake_case")]
-enum Topic { PullRequest, Design }
+enum Topic { PullRequest, Design, General }
 
 #[derive(Deserialize, Serialize, Clone)]
 pub(super) struct Question {
@@ -22,7 +22,7 @@ pub(super) struct Question {
     question: String,
     context: Option<String>,
     #[serde(skip_serializing)]
-    expires_at_ms: u64,
+    expires_at_ms: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -38,7 +38,7 @@ pub(super) struct Reply {
 static QUESTION: OnceLock<Question> = OnceLock::new();
 static ANSWERED: AtomicBool = AtomicBool::new(false);
 
-pub(super) fn initialize() -> Option<u64> {
+pub(super) fn initialize() -> Option<Option<u64>> {
     let mut question: Question = serde_json::from_str(&env::var("BKSF_LIVE_QUESTION").ok()?).ok()?;
     question.note = question.note.canonicalize().ok()?;
     let expiry = question.expires_at_ms;
@@ -57,7 +57,7 @@ pub(super) fn live_decision_question(window: WebviewWindow, reply: Option<Reply>
     let path = path_of_window(&state, &window).ok().and_then(|path| fs::canonicalize(path).ok());
     if path.as_ref() != Some(&question.note) { return Ok(None) }
     let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-    if !CARD_PARENT_ALIVE.load(Ordering::SeqCst) || now >= question.expires_at_ms {
+    if !CARD_PARENT_ALIVE.load(Ordering::SeqCst) || question.expires_at_ms.is_some_and(|expiry| now >= expiry) {
         return Err("この質問は終了しています".into());
     }
     let Some(mut reply) = reply else { return Ok(Some(question.clone())) };
