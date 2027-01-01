@@ -445,7 +445,7 @@ dialog::backdrop { background: #0005; }
 }
 .note-menu-panel > .cm-link-pop input { flex: 1; }
 
-#approval-card-trial {
+.response-card {
   --approval-accent: #17665d;
   --approval-accent-hover: #10534c;
   --approval-on-accent: #fff;
@@ -459,21 +459,21 @@ dialog::backdrop { background: #0005; }
   border: 1px solid var(--approval-border);
   border-radius: 9px;
 }
-body.note[data-dark-paper="true"] #approval-card-trial {
+body.note[data-dark-paper="true"] .response-card {
   --approval-accent: #a7e2d5;
   --approval-accent-hover: #c5efe7;
   --approval-on-accent: #12332e;
   --approval-surface: color-mix(in srgb, var(--paper) 86%, #fff);
   --approval-border: color-mix(in srgb, var(--ink) 29%, transparent);
 }
-#approval-card-trial strong {
+.response-card strong {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 12px;
   font-weight: 650;
 }
-#approval-card-trial strong::before {
+.response-card strong::before {
   content: "";
   width: 6px;
   height: 6px;
@@ -487,7 +487,7 @@ body.note[data-dark-paper="true"] #approval-card-trial {
   gap: 5px 6px;
   margin-top: 7px;
 }
-#approval-card-trial button {
+.response-card button {
   min-height: 29px;
   padding: 3px 9px;
   color: inherit;
@@ -497,13 +497,13 @@ body.note[data-dark-paper="true"] #approval-card-trial {
   font-weight: 600;
   line-height: 1.4;
 }
-#approval-card-trial button[data-trial-decision="allow"] {
+.response-card button:is([data-trial-decision="allow"], [data-decision-choice="proceed"]) {
   color: var(--approval-on-accent);
   background: var(--approval-accent);
   border-color: transparent;
 }
-#approval-card-trial button[data-trial-decision="allow"]:hover:enabled { background: var(--approval-accent-hover); }
-#approval-card-trial button[data-trial-decision="deny"]:hover:enabled {
+.response-card button:is([data-trial-decision="allow"], [data-decision-choice="proceed"]):hover:enabled { background: var(--approval-accent-hover); }
+.response-card button:is([data-trial-decision="deny"], [data-decision-choice="revise"]):hover:enabled {
   background: color-mix(in srgb, var(--ink) 8%, transparent);
 }
 #approval-card-trial #approval-trial-chat {
@@ -515,7 +515,26 @@ body.note[data-dark-paper="true"] #approval-card-trial {
 }
 #approval-trial-chat::after { content: "↗"; margin-inline-start: 4px; }
 #approval-trial-chat:hover:enabled { text-decoration: underline; }
-#approval-card-trial button:focus-visible { outline: 2px solid var(--approval-accent); outline-offset: 2px; }
-#approval-card-trial button:disabled { opacity: .5; cursor: default; }
+.response-card :is(button, textarea):focus-visible { outline: 2px solid var(--approval-accent); outline-offset: 2px; }
+.response-card button:disabled { opacity: .5; cursor: default; }
 
 #approval-live-command { max-height: 5em; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; margin: 6px 0; font: 12px/1.4 ui-monospace, monospace; }
+
+#decision-question { flex: 1; min-height: 0; overflow: auto; }
+#decision-prompt, #decision-context { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
+#decision-prompt { font-weight: 650; }
+#decision-context { font-size: 13px; }
+#decision-answer label { display: block; margin-top: 12px; margin-bottom: 4px; font-size: 12px; }
+#decision-text {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  resize: vertical;
+  border: 1px solid var(--approval-border);
+  border-radius: 6px;
+  padding: 6px;
+  color: inherit;
+  background: var(--approval-surface);
+  font: inherit;
+}
+#decision-send { margin-inline-start: auto; }

@@ -31,6 +31,9 @@
       "../../integrations/approval-live.mjs": "integrations/approval-live.mjs",
       "../../integrations/approval-details.mjs": "integrations/approval-details.mjs",
       "../../integrations/approval-guide.md": "integrations/approval-guide.md",
+      "../../integrations/decision-mcp.mjs": "integrations/decision-mcp.mjs",
+      "../../integrations/decision-window.mjs": "integrations/decision-window.mjs",
+      "../../integrations/decision-guide.md": "integrations/decision-guide.md",
       "../../integrations/claude/sticky_hook.mjs": "integrations/claude-sticky-hook.mjs"
     },
     "icon": [
