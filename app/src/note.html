@@ -71,14 +71,28 @@
     <button id="keep-mine">自分の内容で上書き</button>
     <button id="take-theirs">相手の内容を取り込む</button>
   </div>
-  <section id="approval-card-trial" aria-label="承認待ちの試験" hidden>
+  <section id="approval-card-trial" class="response-card" aria-label="承認待ちの試験" hidden>
     <strong>承認待ち（試験）</strong>
-    <pre id="approval-live-command" tabindex="0" hidden></pre>
+    <pre id="approval-live-command" aria-label="承認する操作の内容" tabindex="0" hidden></pre>
     <div class="approval-trial-actions">
       <button type="button" data-trial-decision="allow">今回だけ許可</button>
       <button type="button" data-trial-decision="deny">拒否</button>
       <button type="button" id="approval-trial-chat">チャットを開いて確認</button>
     </div>
+  </section>
+  <section id="decision-question" class="response-card" aria-labelledby="decision-topic" hidden>
+    <strong id="decision-topic">判断待ち</strong>
+    <p id="decision-prompt"></p>
+    <p id="decision-context" hidden></p>
+    <form id="decision-answer">
+      <label for="decision-text">返答・補足</label>
+      <textarea id="decision-text" rows="2" maxlength="4000" placeholder="返事を書いて送信"></textarea>
+      <div class="approval-trial-actions">
+        <button type="button" data-decision-choice="proceed">進めてOK</button>
+        <button type="button" data-decision-choice="revise">見直して</button>
+        <button type="submit" id="decision-send" disabled>送信</button>
+      </div>
+    </form>
   </section>
   <div id="editor"></div>
   <div id="marking-menu" class="marking-grid" role="group" aria-label="マウスメニュー" hidden>

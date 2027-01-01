@@ -3,6 +3,7 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
+import {approvalDetails} from './approval-details.mjs';
 
 const provider = process.argv[2];
 const workspace = process.argv[3];
@@ -19,12 +20,11 @@ try {
   process.exit(0);
 }
 const {session_id: session, tool_name: tool, tool_input: input} = request;
-const command = input?.command;
 if (request.hook_event_name !== 'PermissionRequest' ||
-    !['Bash', 'PowerShell'].includes(tool) ||
-    typeof session !== 'string' || !/^[a-z0-9-]{1,128}$/i.test(session) ||
-    typeof command !== 'string' || !command.trim() || command.length > 4096 ||
-    /[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(command)) process.exit(0);
+    typeof tool !== 'string' ||
+    typeof session !== 'string' || !/^[a-z0-9-]{1,128}$/i.test(session)) process.exit(0);
+const command = approvalDetails(provider, tool, input);
+if (!command) process.exit(0);
 
 const key = createHash('sha256').update(session).digest('hex');
 function chatLink() {

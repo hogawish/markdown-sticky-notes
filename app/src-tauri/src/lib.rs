@@ -40,6 +40,7 @@ mod note_import;
 mod note_trash;
 mod note_groups;
 mod note_parent;
+mod decision_question;
 mod note_placement;
 mod placement_feedback;
 mod note_shelf;
@@ -572,12 +573,12 @@ fn open_window_with(
     let pin = req.and_then(|r| r.pin).unwrap_or(ns.pin);
     let restore_to_shelf = restore_key.is_some() && ns.minimized.is_some();
     let requested = req.is_some_and(|r| !r.placement.is_keep());
-    let place_approval = initial_attachment.is_none() && !restore_to_shelf && !requested
-        && APPROVAL_PARENT_ALIVE.load(Ordering::SeqCst)
+    let prompt_card = decision_question::is_card(path) || (CARD_PARENT_ALIVE.load(Ordering::SeqCst)
         && env::var("BKSF_LIVE_APPROVAL").ok()
             .and_then(|payload| serde_json::from_str::<LiveApprovalCard>(&payload).ok())
             .and_then(|card| card.note.canonicalize().ok())
-            .as_deref() == Some(path);
+            .as_deref() == Some(path));
+    let place_prompt = initial_attachment.is_none() && !restore_to_shelf && !requested && prompt_card;
 
     let panel_app = app.clone();
     let panel_source = label.clone();
@@ -590,8 +591,8 @@ fn open_window_with(
         .decorations(false)
         .skip_taskbar(true)
         .always_on_top(pin)
-        .visible(initial_attachment.is_none() && !restore_to_shelf && !place_approval)
-        .focused(focus && initial_attachment.is_none() && !restore_to_shelf && !place_approval)
+        .visible(initial_attachment.is_none() && !restore_to_shelf && !place_prompt)
+        .focused(focus && initial_attachment.is_none() && !restore_to_shelf && !place_prompt)
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -645,7 +646,7 @@ fn open_window_with(
             }
         }
         note_size::restore_saved(&w, &ns);
-        if place_approval {
+        if place_prompt {
             approval_placement::avoid_open_notes(&w);
             if let Err(error) = w.show() {
                 let _ = w.destroy();
@@ -1364,13 +1365,16 @@ struct LiveApprovalCard {
     expires_at_ms: u64,
 }
 
-static APPROVAL_PARENT_ALIVE: AtomicBool = AtomicBool::new(false);
+static CARD_PARENT_ALIVE: AtomicBool = AtomicBool::new(false);
 
-fn watch_approval_parent(app: &AppHandle) {
+fn watch_card_parent(app: &AppHandle) {
     if env::var("STICKY_NO_SINGLE").as_deref() != Ok("1") { return; }
-    let Ok(payload) = env::var("BKSF_LIVE_APPROVAL") else { return };
-    let Ok(card) = serde_json::from_str::<LiveApprovalCard>(&payload) else { return };
-    APPROVAL_PARENT_ALIVE.store(true, Ordering::SeqCst);
+    let expiry = match env::var("BKSF_LIVE_APPROVAL") {
+        Ok(payload) => serde_json::from_str::<LiveApprovalCard>(&payload).ok().map(|card| card.expires_at_ms),
+        Err(_) => decision_question::initialize(),
+    };
+    let Some(expiry) = expiry else { return };
+    CARD_PARENT_ALIVE.store(true, Ordering::SeqCst);
 
     // The parent keeps an inherited pipe open while its request is pending.
     // A host that cancels the hook releases the last writer, even on Windows.
@@ -1378,14 +1382,14 @@ fn watch_approval_parent(app: &AppHandle) {
     std::thread::spawn(move || {
         let mut eof = [0u8; 1];
         let _ = std::io::stdin().read(&mut eof);
-        APPROVAL_PARENT_ALIVE.store(false, Ordering::SeqCst);
+        CARD_PARENT_ALIVE.store(false, Ordering::SeqCst);
         owner.exit(0);
     });
     let deadline = app.clone();
     std::thread::spawn(move || {
         let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-        std::thread::sleep(Duration::from_millis(card.expires_at_ms.saturating_sub(now).min(60_000)));
-        APPROVAL_PARENT_ALIVE.store(false, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(expiry.saturating_sub(now).min(300_000)));
+        CARD_PARENT_ALIVE.store(false, Ordering::SeqCst);
         deadline.exit(0);
     });
 }
@@ -1397,7 +1401,7 @@ fn live_approval_card(window: WebviewWindow, decision: Option<String>) -> Result
     if let Ok(payload) = env::var("BKSF_LIVE_APPROVAL") {
         let card: LiveApprovalCard = serde_json::from_str(&payload).map_err(|error| error.to_string())?;
         let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-        if !APPROVAL_PARENT_ALIVE.load(Ordering::SeqCst) || now >= card.expires_at_ms {
+        if !CARD_PARENT_ALIVE.load(Ordering::SeqCst) || now >= card.expires_at_ms {
             return Err("この承認要求は終了しています".into());
         }
         let state = window.app_handle().state::<AppState>();
@@ -2009,6 +2013,10 @@ fn apply_note_pin(window:&WebviewWindow,state:&AppState,path:&str,on:bool)->Resu
 #[tauri::command]
 fn close_note(window: WebviewWindow, state: State<'_, AppState>) -> Result<(), String> {
     let path = path_of_window(&state, &window)?;
+    if decision_question::is_card(Path::new(&path)) {
+        window.app_handle().exit(0);
+        return Ok(());
+    }
     {
         let mut cfg = state.cfg.lock().unwrap();
         let note = cfg.notes.entry(path).or_default();
@@ -2696,7 +2704,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
-            watch_approval_parent(app.handle());
+            watch_card_parent(app.handle());
             let cfg_path = config_path(app.handle());
             let mut cfg = load_cfg(&cfg_path);
             if cfg.folders.is_empty() && cfg.removed_folders.is_empty() {
@@ -2834,6 +2842,7 @@ pub fn run() {
             open_app_link,
             approval_card_trial,
             live_approval_card,
+            decision_question::live_decision_question,
             file_links::reveal_file_link,
             new_note,
             add_folder,

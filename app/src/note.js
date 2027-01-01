@@ -1434,6 +1434,48 @@ async function showApprovalCardTrial(body) {
   if (live) void invoke(command, {decision: "ready"}).catch(setStatus);
 }
 
+async function showDecisionQuestion() {
+  const question = await invoke("live_decision_question").catch(() => null);
+  if (!question) return false;
+  const card = $("decision-question");
+  const form = $("decision-answer");
+  const text = $("decision-text");
+  const send = $("decision-send");
+  const buttons = [...form.querySelectorAll("button")];
+  $("decision-topic").textContent = question.topic === "pull_request" ? "判断待ち · PR送信" : "判断待ち · 設計確認";
+  $("decision-prompt").textContent = question.question;
+  $("decision-context").textContent = question.context || "";
+  $("decision-context").hidden = !question.context;
+  $("editor").hidden = true;
+  card.hidden = false;
+
+  let sending = false;
+  text.addEventListener("input", () => { send.disabled = sending || !text.value.trim(); });
+  async function reply(event, choice) {
+    if (!event.isTrusted || sending) return;
+    const answer = text.value.trim();
+    if (choice === "reply" && !answer) return;
+    sending = true;
+    buttons.forEach(button => { button.disabled = true; });
+    try {
+      await invoke("live_decision_question", {reply: {choice, text: answer || null}});
+    } catch (error) {
+      setStatus(String(error));
+      sending = false;
+      buttons.forEach(button => { button.disabled = false; });
+      send.disabled = !text.value.trim();
+    }
+  }
+  for (const button of form.querySelectorAll("[data-decision-choice]")) {
+    button.addEventListener("click", event => void reply(event, button.dataset.decisionChoice));
+  }
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    void reply(event, "reply");
+  });
+  return true;
+}
+
 (async () => {
   try {
     const n = await invoke("note_init");
@@ -1443,7 +1485,8 @@ async function showApprovalCardTrial(body) {
     loadNoteDisplay();
     loadToolbarPosition();
     ed.setText(n.body);
-    void showApprovalCardTrial(n.body);
+    const isQuestion = await showDecisionQuestion();
+    if (!isQuestion) void showApprovalCardTrial(n.body);
     $("editor").inert = false;
     const savedFolds = loadFolds();
     lastFolds = JSON.stringify(savedFolds);
@@ -1453,7 +1496,7 @@ async function showApprovalCardTrial(body) {
     updateArchive(n.archived || false);
     await refreshAttachment();
     renderTitle();
-    if (document.hasFocus()) ed.focus();  // 起動時の自動復元など、窓が前面でないときは、フォーカスに触らない
+    if (!isQuestion && document.hasFocus()) ed.focus();  // 起動時の自動復元など、窓が前面でないときは、フォーカスに触らない
   } catch (e) {
     setStatus("開けません: " + e);
   }

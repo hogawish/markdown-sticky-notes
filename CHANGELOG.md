@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.3
+
+- Add opt-in BKSF decision cards for PR and design questions. Answer from the sticky note with a button or free text, then archive the question and reply with an end time.
+- Extend the opt-in execution approval card to supported file changes and GitHub MCP PR creation. Keep ordinary chat questions in the existing reply-wait flow.
+
 ## 0.23.2
 
 - Offset new approval cards when their opening position overlaps an existing sticky note, so earlier note titles remain accessible.

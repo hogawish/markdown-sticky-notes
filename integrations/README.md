@@ -4,6 +4,8 @@ Agentの返事待ちや画面操作を、Markdown Sticky Notesの付箋で知ら
 
 **Agentに導入を任せたい場合は、[セットアップ依頼](SETUP_WITH_AGENT.md)のリンクを渡してください。** Codex／Claude両方の確認から設定、動作確認まで依頼できます。
 
+付箋のボタンや記入欄から質問に返事をするには、[判断待ちカードの試用手順](decision-guide.md)を参照してください。
+
 | 利用するAgent | 導入先 | 方式 |
 |---|---|---|
 | Codex Desktop | [Codexの導入手順](codex/README.md) | 明示登録したチャットのローカルイベント記録を末尾監視。非公開形式に依存する実験的な代替方式 |
