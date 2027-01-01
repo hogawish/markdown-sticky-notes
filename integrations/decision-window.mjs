@@ -17,8 +17,13 @@ export function questionInput(args) {
       !args.question.trim() || (args.context !== undefined && !valid(args.context, 6000))) {
     throw new Error('質問の種類、質問文、補足を確認してください。');
   }
+  if (args.options !== undefined && (!Array.isArray(args.options) ||
+      args.options.some(option => !valid(option, Infinity) || !option.trim()))) {
+    throw new Error('選択肢は空白以外の文字で指定してください。');
+  }
   const topic = Object.hasOwn(titles, args.topic) ? args.topic : 'general';
-  return {topic, question: args.question.trim(), context: args.context?.trim() || null};
+  return {topic, question: args.question.trim(), context: args.context?.trim() || null,
+    options: args.options?.map(option => option.trim()) ?? []};
 }
 
 // Indented text blocks keep the original question and answer as text in Markdown.
@@ -31,15 +36,29 @@ export function questionMarkdown(question, id, created, outcome) {
   if (outcome) lines.push('ended_at: "' + outcome.ended_at + '"');
   lines.push('---', '', '## 質問', '', block(question.question), '');
   if (question.context) lines.push('## 補足', '', block(question.context), '');
+  if (question.options?.length) {
+    lines.push('## 選択肢', '', block(question.options.map((option, index) => `${index + 1}. ${option}`).join('\n')), '');
+  }
   if (outcome) {
-    lines.push('## 結果', '', labels[outcome.choice || outcome.status], '');
+    lines.push('## 結果', '', outcome.choice === 'option' ? block(outcome.option) : labels[outcome.choice || outcome.status], '');
     if (outcome.text) lines.push(block(outcome.text), '');
     lines.push('終了：' + outcome.ended_at, '');
   }
   return lines.join('\n');
 }
 
-function receiveReply(executable, note, env, signal) {
+export function questionAnswer(question, {choice, text, option_index: index}) {
+  if (text !== null && (typeof text !== 'string' || text.length > 4000 || !text.trim())) return null;
+  const options = question.options ?? [];
+  if (choice === 'option') {
+    if (!Number.isInteger(index) || index < 0 || index >= options.length) return null;
+    return {status:'answered', choice, option_index:index, option:options[index], text};
+  }
+  if (index != null || !(choice === 'reply' ? text : !options.length && ['proceed','revise'].includes(choice))) return null;
+  return {status:'answered', choice, text};
+}
+
+function receiveReply(executable, note, env, signal, question) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) { resolve({status:'cancelled'}); return; }
     const child = spawn(executable, ['open', note], {env, windowsHide:true, stdio:['pipe', 'pipe', 'ignore']});
@@ -65,13 +84,8 @@ function receiveReply(executable, note, env, signal) {
       const replies = output.split(/\r?\n/).filter(line => line.startsWith('BKSF_REPLY:'));
       if (code === 0 && replies.length === 1) {
         try {
-          const {choice, text} = JSON.parse(replies[0].slice('BKSF_REPLY:'.length));
-          if (['proceed','revise','reply'].includes(choice) &&
-              (text === null || (typeof text === 'string' && text.length <= 4000 && !!text.trim())) &&
-              (choice !== 'reply' || text)) {
-            resolve({status:'answered', choice, text});
-            return;
-          }
+          const result = questionAnswer(question, JSON.parse(replies[0].slice('BKSF_REPLY:'.length)));
+          if (result) { resolve(result); return; }
         } catch {}
       }
       if (code !== 0) { reject(new Error('判断待ちの付箋を表示できませんでした。')); return; }
@@ -102,7 +116,7 @@ export async function askInWindow(question, signal, {executable, archiveFolder})
       notes:{[path.toNamespacedPath(note)]:{w:460,h:420,pin:true}},
     }), {flag:'wx'});
     const payload = JSON.stringify({...question, note});
-    if (payload.length > 30_000) throw new Error('質問と補足が長すぎます。');
+    if (payload.length > 30_000) throw new Error('質問・補足・選択肢の合計がWindowsで渡せるサイズを超えています。');
     const env = {...process.env};
     for (const key of Object.keys(env)) {
       if (/^(?:WEBVIEW2_|BKSF_LIVE_|BKSF_APPROVAL_TRIAL_RECEIPT$|STICKY_NO_SINGLE$|STICKY_DIR$|STICKY_CONFIG_DIR$)/i.test(key)) delete env[key];
@@ -111,7 +125,7 @@ export async function askInWindow(question, signal, {executable, archiveFolder})
       STICKY_NO_SINGLE:'1', STICKY_DIR:root, STICKY_CONFIG_DIR:profile,
       WEBVIEW2_USER_DATA_FOLDER:path.join(root, 'webview'), BKSF_LIVE_QUESTION:payload,
     });
-    const outcome = {...await receiveReply(executable, note, env, signal), ended_at:new Date().toISOString()};
+    const outcome = {...await receiveReply(executable, note, env, signal, question), ended_at:new Date().toISOString()};
     const archive = path.join(folder, 'bksf-question-' + id + '.md');
     try {
       await fs.writeFile(archive, questionMarkdown(question, id, created, outcome), {flag:'wx'});

@@ -6,13 +6,14 @@ import {askInWindow, questionInput} from './decision-window.mjs';
 const versions = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'];
 const tool = {
   name: 'ask_for_decision',
-  description: 'Ask the human a decision question in a BKSF sticky note. Returns only the human response to this question. Does not perform the proposed action or grant tool permissions. Cancellation is not consent.',
+  description: 'Ask the human a decision question in a BKSF sticky note. For a multiple-choice question, pass the actual choices as options. The human can also write a response. Does not perform the proposed action or grant tool permissions. Cancellation is not consent.',
   inputSchema: {
     type: 'object', required: ['question'], additionalProperties: false,
     properties: {
       topic: {type:'string', description:'Optional category. Use pull_request or design for those titles.'},
       question: {type:'string', maxLength:4000, description:'The specific question to show the human.'},
       context: {type:'string', maxLength:6000, description:'Relevant context, such as the PR target or the decision being reviewed.'},
+      options: {type:'array', items:{type:'string'}, description:'Button labels, in the order to show them. Omit for the default decision buttons.'},
     },
   },
 };

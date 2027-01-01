@@ -538,3 +538,8 @@ body.note[data-dark-paper="true"] .response-card {
   font: inherit;
 }
 #decision-send { margin-inline-start: auto; }
+#decision-answer button[data-decision-choice="option"] {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

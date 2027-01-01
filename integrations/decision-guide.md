@@ -1,6 +1,6 @@
 # BKSFの判断待ちカード（試用）
 
-CodexとClaude CodeでローカルのMCPツール `ask_for_decision` を使うと、判断が必要な質問への返事を付箋で受け取れます。「進めてOK」「見直して」には補足も付けられます。文章だけの返事は「送信」を使います。
+Codex・Claude Code・Antigravity Appで設定できるローカルのMCPツール `ask_for_decision` です。判断が必要な質問への返事を付箋で受け取れます。指定した選択肢や既定の「進めてOK」「見直して」には、補足も付けられます。文章だけの返事は「送信」を使います。
 
 ## 設定
 
@@ -36,11 +36,24 @@ Claude Codeでは、同じプロジェクトの `.mcp.json` の `mcpServers` に
 }
 ```
 
+Antigravity Appでは、MCP Serversの **Copy Config File Path** で確認した `mcp_config.json` の `mcpServers` に、上の例の `bksf_decisions` を追加します。Antigravity側では `"type": "stdio"` の行は省略します。Windowsで `node` が見つからない場合は `command` に `node.exe` の絶対パスを指定します。
+
 試用版のexeを使うときは、同じ `env` に `BKSF_QUESTIONS_APP` を追加してexeの絶対パスを指定します。開発時は `decision-mcp.mjs` と `decision-window.mjs` を同じ場所に置きます。各アプリの通常のMCP有効化手順を済ませて、新しいチャットで試してください。
 
 ## 試す
 
 Agentに「BKSFの `ask_for_decision` を使って、この設計でよいか聞いて。試験なので回答後の外部操作はしないで」と伝えます。`topic` は省略できます。PRと設計は `"pull_request"` と `"design"` を渡すと専用の見出しになります。
+
+選択肢を付ける例です。
+
+```json
+{
+  "question": "作業日をどちらにしますか？",
+  "options": ["月曜", "金曜"]
+}
+```
+
+ボタンを押すと、回答に選択肢のラベル `option` と0から数えた位置 `option_index` が入ります。選択肢と回答はMarkdownの記録にも残ります。
 
 - ボタンか自由記入の返事が、そのツール呼び出しの結果に1回だけ返ります。補足を入力した状態でボタンを押すと、選択と補足を一緒に返し、アーカイブにも両方を記録します。実際のPR送信やツールの利用許可は各アプリの承認経路で処理します。
 - 付箋はBKSFのタイマーでは閉じません。自分で閉じるか、呼び出し元がキャンセル・切断すると、回答なしで終了します。呼び出し元の制限時間は引き続き適用されます。以前のCodex設定例の `tool_timeout_sec = 150` を使用している場合は、その値が呼び出し期限になります。

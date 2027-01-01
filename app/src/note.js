@@ -1441,6 +1441,17 @@ async function showDecisionQuestion() {
   const form = $("decision-answer");
   const text = $("decision-text");
   const send = $("decision-send");
+  if (question.options?.length) {
+    for (const button of form.querySelectorAll("[data-decision-choice]")) button.remove();
+    question.options.forEach((label, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.decisionChoice = "option";
+      button.dataset.optionIndex = String(index);
+      button.textContent = label;
+      send.before(button);
+    });
+  }
   const buttons = [...form.querySelectorAll("button")];
   const topicLabels = {pull_request: "判断待ち · PR送信", design: "判断待ち · 設計確認"};
   $("decision-topic").textContent = topicLabels[question.topic] ?? "判断待ち";
@@ -1452,14 +1463,14 @@ async function showDecisionQuestion() {
 
   let sending = false;
   text.addEventListener("input", () => { send.disabled = sending || !text.value.trim(); });
-  async function reply(event, choice) {
+  async function reply(event, choice, optionIndex = null) {
     if (!event.isTrusted || sending) return;
     const answer = text.value.trim();
     if (choice === "reply" && !answer) return;
     sending = true;
     buttons.forEach(button => { button.disabled = true; });
     try {
-      await invoke("live_decision_question", {reply: {choice, text: answer || null}});
+      await invoke("live_decision_question", {reply: {choice, text: answer || null, option_index: optionIndex}});
     } catch (error) {
       setStatus(String(error));
       sending = false;
@@ -1468,7 +1479,10 @@ async function showDecisionQuestion() {
     }
   }
   for (const button of form.querySelectorAll("[data-decision-choice]")) {
-    button.addEventListener("click", event => void reply(event, button.dataset.decisionChoice));
+    button.addEventListener("click", event => {
+      const {decisionChoice, optionIndex} = button.dataset;
+      void reply(event, decisionChoice, optionIndex === undefined ? null : Number(optionIndex));
+    });
   }
   form.addEventListener("submit", event => {
     event.preventDefault();

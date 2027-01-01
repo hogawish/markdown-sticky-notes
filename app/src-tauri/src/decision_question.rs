@@ -21,18 +21,22 @@ pub(super) struct Question {
     topic: Topic,
     question: String,
     context: Option<String>,
+    #[serde(default)]
+    options: Vec<String>,
     #[serde(skip_serializing)]
     expires_at_ms: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Choice { Proceed, Revise, Reply }
+enum Choice { Proceed, Revise, Reply, Option }
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Reply {
     choice: Choice,
     text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    option_index: Option<usize>,
 }
 
 static QUESTION: OnceLock<Question> = OnceLock::new();
@@ -62,8 +66,13 @@ pub(super) fn live_decision_question(window: WebviewWindow, reply: Option<Reply>
     }
     let Some(mut reply) = reply else { return Ok(Some(question.clone())) };
     reply.text = reply.text.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
+    let valid_choice = match reply.choice {
+        Choice::Proceed | Choice::Revise => question.options.is_empty() && reply.option_index.is_none(),
+        Choice::Reply => reply.text.is_some() && reply.option_index.is_none(),
+        Choice::Option => reply.option_index.is_some_and(|index| index < question.options.len()),
+    };
     if reply.text.as_ref().is_some_and(|text| text.encode_utf16().count() > 4000 || text.contains('\0'))
-        || (matches!(reply.choice, Choice::Reply) && reply.text.is_none())
+        || !valid_choice
     {
         return Err("回答の内容を確認してください".into());
     }
