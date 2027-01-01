@@ -236,7 +236,7 @@ async function end(session, kind, why, onlySubs) {
 // shell notification. It never authorizes a command.
 function approvalCardIsVisible(session, message) {
   const directory = process.env.BKSF_APPROVAL_PRESENTATIONS;
-  const tool = /^Claude needs your permission to use (Bash|PowerShell)[.!]?$/.exec(oneLine(message))?.[1];
+  const tool = /^Claude needs your permission to use ([A-Za-z0-9_.-]+?)[.!]?$/.exec(oneLine(message))?.[1];
   if (!directory || !tool) return false;
   const prefix = crypto.createHash('sha256').update(session,'utf8').digest('hex') + '-claude-';
   const now = Date.now();
@@ -252,6 +252,28 @@ function approvalCardIsVisible(session, message) {
       } catch { return false; }
     }).length === 1;
   } catch { return false; }
+}
+
+function finalQuestion(message) {
+  const lines = [];
+  let fence;
+  for (const line of String(message || '').split(/\r?\n/)) {
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marker) {
+      if (!fence) fence = marker;
+      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
+      continue;
+    }
+    if (fence || /^\s*>|^(?: {4}|\t)/.test(line) || !line.trim()) continue;
+    lines.push(line);
+  }
+  let end = lines.length;
+  while (end > 0 && /^\s*(?:[-+*]|\d+[.)])\s+/.test(lines[end - 1])) end--;
+  const tail = oneLine(lines.at(-1)).replace(/^[*_#\s]+|[*_\s]+$/g, '');
+  const lead = lines.length - end >= 2
+    ? oneLine(lines[end - 1]).replace(/^[*_#\s]+|[*_\s]+$/g, '') : '';
+  return [tail, lead].find(line =>
+    /[？?][\s）)\]]*$/.test(line.replace(/`+[^`]*`+|「[^」]*」|『[^』]*』|“[^”]*”/g, '').trim()));
 }
 
 // ---- event → action
@@ -328,11 +350,8 @@ async function main() {
       await end(session, 'reply', name, ['permission']);
       await end(session, 'cu', name, null);
       // 予備: 最後の発言が質問で終わっていれば判断待ちとして出す（既に出ていれば begin が二重を避ける）
-      const last = String(ev.last_assistant_message || '').trim();
-      if (/[？?][\s」』）)\]*_`]*$/.test(last)) {
-        const tail = oneLine(last.split(/\r?\n/).filter((l) => l.trim()).pop()).replace(/^[*_`#>\-\s]+|[*_`\s]+$/g, '');
-        await begin(session, 'reply', 'stop', tail || '質問への回答待ち', '');
-      }
+      const question = finalQuestion(ev.last_assistant_message);
+      if (question) await begin(session, 'reply', 'stop', question, '');
       break;
     }
     default:

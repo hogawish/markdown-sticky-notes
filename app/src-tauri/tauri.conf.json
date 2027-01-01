@@ -29,6 +29,7 @@
       "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
       "../../licenses/": "licenses/",
       "../../integrations/approval-live.mjs": "integrations/approval-live.mjs",
+      "../../integrations/approval-details.mjs": "integrations/approval-details.mjs",
       "../../integrations/approval-guide.md": "integrations/approval-guide.md",
       "../../integrations/claude/sticky_hook.mjs": "integrations/claude-sticky-hook.mjs"
     },

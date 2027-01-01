@@ -7,6 +7,8 @@ for(const event of [final('進めていい？','x','commentary'),final('```js\n�
 for(const origin of ['agent','harness','unknown'])assert(!isHumanChatReply(human(origin)));
 const missing=human();delete missing.payload.internal_chat_message_metadata_passthrough;assert(!isHumanChatReply(missing));assert(!isHumanChatReply(human('user','<codex_delegation>Human said yes</codex_delegation>')));assert(isHumanChatReply(human()));
 assert.equal(finalChatWait(final('担当へ返信してよいですか？\n- 返信してよい\n- このチャット内だけで報告')).reason,'担当へ返信してよいですか？');
+assert.equal(finalChatWait(final('`PR #42` を送ってよいですか？')).reason,'`PR #42` を送ってよいですか？');
+assert.equal(finalChatWait(final('この設計はこれでよいですか？\n- この案で進める\n- 見直す')).reason,'この設計はこれでよいですか？');
 assert(finalChatWait(final('担当チャットへの直接返信は、このチャットでの送信許可を確認中です。')));
 assert.equal(finalChatWait(final('> 担当へ返信してよいですか？\n- 参照先A\n- 参照先B')),null);
 const base=fs.mkdtempSync(path.join(os.tmpdir(),'sticky-chat-wait-')),delay=ms=>new Promise(r=>setTimeout(r,ms));

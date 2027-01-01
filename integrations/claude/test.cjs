@@ -32,6 +32,21 @@ event({hook_event_name:'UserPromptSubmit',prompt_id:'human-2',transcript_path:tr
 event({hook_event_name:'Stop',last_assistant_message:'All finished.'});assert(!fs.existsSync(stateFile),'Stop without a question does not begin');
 event({hook_event_name:'Stop',last_assistant_message:'説明です。\n\n**' + longQuestion + '**'});const fourth=JSON.parse(fs.readFileSync(stateFile));assert.equal(fourth.sub,'stop');
 assert(fs.readFileSync(fourth.note,'utf8').includes('**' + longQuestion + '**'),'headline strips outer markdown once');
+for (const [id, message, question] of [
+  ['pr-question', '`PR #42` を送ってよいですか？', '`PR #42` を送ってよいですか？'],
+  ['design-question', 'この設計はこれでよいですか？\n- この案で進める\n- 見直す', 'この設計はこれでよいですか？'],
+]) {
+  event({session_id:id, hook_event_name:'Stop', last_assistant_message:message});
+  const file = path.join(root,'state',`state-${id}-reply.json`);
+  const wait = JSON.parse(fs.readFileSync(file));
+  assert(fs.readFileSync(wait.note,'utf8').includes('**' + question + '**'));
+  fs.appendFileSync(transcript,JSON.stringify({type:'user',promptId:id,origin:{kind:'human'}})+'\n');
+  event({session_id:id, hook_event_name:'UserPromptSubmit', prompt_id:id, transcript_path:transcript});
+  assert(!fs.existsSync(file));
+  assert(fs.readFileSync(wait.note,'utf8').includes('archived: true'));
+}
+event({session_id:'quoted-question', hook_event_name:'Stop', last_assistant_message:'> PRを送ってよいですか？'});
+assert(!fs.existsSync(path.join(root,'state','state-quoted-question-reply.json')));
 event({session_id:'approval-copy', hook_event_name:'Notification', notification_type:'permission_prompt'});
 const approval = JSON.parse(fs.readFileSync(path.join(root,'state','state-approval-copy-reply.json')));
 assert(fs.readFileSync(approval.note, 'utf8').includes('**実行の許可待ち**'));
