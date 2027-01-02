@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.5
+
+- Add opt-in cards for Codex Desktop's asynchronous multiple-choice questions. Put the original chat, turn, and question identifiers on replies sent directly through the Codex CLI.
+- Archive only after the original chat receives and processes a card reply. Native choices finish their own cards, and repeated clicks do not enqueue another reply.
+
 ## 0.23.4
 
 - Add opt-in Claude Code question cards for built-in multiple-choice questions. Answer from Claude or the sticky note and keep one Markdown record with the answer and end time.

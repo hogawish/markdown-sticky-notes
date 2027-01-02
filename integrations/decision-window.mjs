@@ -35,7 +35,7 @@ export function questionMarkdown(question, id, created, outcome) {
     'archived: ' + !!outcome];
   if (outcome) lines.push('ended_at: "' + outcome.ended_at + '"');
   lines.push('---', '');
-  if (question.link) lines.push(`[Claudeのチャットを開く](${question.link})`, '');
+  if (question.link) lines.push(`[元のチャットを開く](${question.link})`, '');
   lines.push('## 質問', '');
   if (question.prompts?.length) {
     for (const prompt of question.prompts) {
@@ -112,7 +112,7 @@ function receiveReply(executable, note, env, signal, question) {
 }
 
 export async function askInWindow(question, signal, {
-  executable, archiveFolder, completionFile, id = randomUUID(), created = new Date().toISOString(),
+  executable, archiveFolder, completionFile, id = randomUUID(), created = new Date().toISOString(), archiveExternally = false,
 }) {
   if (!path.isAbsolute(executable) || !path.isAbsolute(archiveFolder)) {
     throw new Error('BKSFのexeとアーカイブ保存先を絶対パスで設定してください。');
@@ -149,6 +149,7 @@ export async function askInWindow(question, signal, {
     });
     const outcome = {...await receiveReply(executable, note, env, signal, question), ended_at:new Date().toISOString()};
     if (await completed()) return {status:'completed_in_host'};
+    if (archiveExternally) return outcome;
     const archive = path.join(folder, 'bksf-question-' + id + '.md');
     try {
       await fs.writeFile(archive, questionMarkdown(question, id, created, outcome), {flag:'wx'});

@@ -4,9 +4,11 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {createController}=require('./status.cjs');
 const {humanAnswers}=require('./answers.cjs');
 const {finalChatWait,isHumanChatReply}=require('./chat-wait.cjs');
+const {createDesktopQuestionCards}=require('./desktop-questions.cjs');
 function startWatcher(deployment,options={}){
 const {dispatch,TARGET}=createController(deployment);
-const plainChatWait=JSON.parse(fs.readFileSync(path.join(deployment,'target.json'),'utf8')).plainChatWait===true;
+const config=JSON.parse(fs.readFileSync(path.join(deployment,'target.json'),'utf8'));
+const plainChatWait=config.plainChatWait===true;
 const root=path.join(deployment,'state'),meta=JSON.parse(fs.readFileSync(path.join(deployment,'thread-metadata.json'),'utf8'));
 if(meta.threadId!==TARGET||!meta.path)throw Error('Wrong thread metadata');
 const source=meta.path;
@@ -20,10 +22,18 @@ let offset=options.handoffOffset??fs.statSync(source).size,partial='',queue=Prom
 let chatWait=previous?.chatWait??null,lastChatTurn=previous?.lastChatTurn??null;
 if(offset>fs.statSync(source).size)throw Error('Source shrank during handoff');
 const log=e=>fs.appendFileSync(path.join(root,'watch-events.jsonl'),JSON.stringify({at:new Date().toISOString(),...e})+'\n');
+const cardConfig=config.desktopQuestionCards;
+const cards=cardConfig && path.isAbsolute(cardConfig.codexExecutable || '') && !config.dryRun
+ ? createDesktopQuestionCards({
+    threadId:TARGET,root:path.join(root,'desktop-question-cards'),codex:cardConfig.codexExecutable,
+    executable:process.env.STICKY_STATUS_EXE || path.join(process.env.LOCALAPPDATA || '','Markdown Sticky Notes','app.exe'),
+    archiveFolder:cardConfig.archiveFolder || path.join(process.env.USERPROFILE || '','Documents','StickyNotes'),log,
+   }) : null;
 function checkpointNow(){fs.writeFileSync(checkpoint,JSON.stringify({offset:offset-Buffer.byteLength(partial),cu,pending:[...pending],ending:[...ending],chatWait,lastChatTurn}));}
-function cleanup(){if(closed)return;closed=true;watch.close();control.close();checkpointNow();fs.unlinkSync(lock);log({event:'watcher-stopped'});options.onClosed?.(TARGET);}
+function cleanup(){if(closed)return;closed=true;cards?.stop();watch.close();control.close();checkpointNow();fs.unlinkSync(lock);log({event:'watcher-stopped'});options.onClosed?.(TARGET);}
 async function consume(e){
  const p=e.payload||{};
+ if(cards)await cards.observe(e);
  if(chatWait&&isHumanChatReply(e)){
   const key=chatWait.key;await dispatch('end',{kind:'reply',key});chatWait=null;
   log({event:'chat-question-resolved',key});
@@ -32,7 +42,7 @@ async function consume(e){
   const hint=finalChatWait(e);
   if(hint&&hint.turn!==lastChatTurn){
    lastChatTurn=hint.turn;
-   if(!chatWait&&!pending.size){
+   if(!chatWait&&!pending.size&&!cards?.waiting()){
     chatWait={key:hint.key,turn:hint.turn};
     await dispatch('begin',{kind:'reply',key:hint.key,reason:shortReason('返事待ち',hint.reason,'担当チャットへ返信してください')});
     log({event:'chat-question-started',key:hint.key});
@@ -44,6 +54,7 @@ async function consume(e){
   let input;try{input=typeof p.arguments==='string'?JSON.parse(p.arguments):typeof p.input==='string'?JSON.parse(p.input):p.arguments||{};}catch{return;}
   if(/(?:^|\.)request_user_input(?:_async)?$/.test(name)&&id){
    if(pending.has(id))return;
+   if(!chatWait&&name==='request_user_input_async'&&cards?.offer(id,input.questions,e.timestamp))return;
    const key=chatWait?.key||id;
    pending.set(id,{async:/_async$/.test(name),key,count:input.questions?.length||1,answered:[]});
    const title=input.questions?.[0]?.title||input.questions?.[0]?.question;

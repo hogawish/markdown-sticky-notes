@@ -1541,7 +1541,7 @@ function showDecisionForm(form, prompts) {
     custom.rows = 1;
     custom.placeholder = "自由記述";
     custom.setAttribute("aria-label", prompt.question + "への自由記述");
-    field.append(custom);
+    if (prompt.allowOther !== false) field.append(custom);
     form.append(field);
     return () => custom.value.trim() || choices.filter(choice => choice?.checked).map(choice => choice.value).join(", ");
   });
@@ -1549,7 +1549,7 @@ function showDecisionForm(form, prompts) {
   send.type = "submit";
   send.textContent = "回答を送信";
   send.disabled = true;
-  form.append(send);
+  if (!immediate || prompts[0].allowOther !== false) form.append(send);
   let sending = false;
   const buttons = form.querySelectorAll("button");
   const refresh = () => {
