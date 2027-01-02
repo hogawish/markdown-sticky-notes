@@ -24,11 +24,12 @@ function questionForm(questions, threadId) {
 }
 
 function answerMessage(episode, answers) {
-  return '【BKSFで選択した回答】 ' + JSON.stringify({
-    answer_id:episode.id, thread_id:episode.threadId, turn_id:episode.turnId,
-    question_call_id:episode.callId,
-    answers:answers.map((answer,question_index) => ({question_index,answer})),
-  }) + '。指定した質問だけへの回答です。';
+  const replies = answers.map((answer, index) => ({
+    questionItemId:JSON.stringify(['request_user_input_async',episode.callId,index]),
+    question:episode.form.prompts[index].question,
+    answer,
+  }));
+  return '<send_user_message_question_reply>' + JSON.stringify(replies) + '</send_user_message_question_reply>';
 }
 
 function createDesktopQuestionCards({threadId, root, archiveFolder, executable, codex, log,
@@ -109,12 +110,19 @@ function createDesktopQuestionCards({threadId, root, archiveFolder, executable, 
     if (event.type === 'event_msg' && payload.type === 'task_started') turnId = payload.turn_id;
     const message = active.size ? humanMessage(event) : null;
     if (message) {
+      let delivered;
       for (const episode of active.values()) {
-        if (episode.sent?.message === message.text) episode.deliveryTurnId ||= message.turnId;
+        if (episode.sent?.message === message.text) {
+          episode.deliveryTurnId ||= message.turnId;
+          delivered = episode;
+          break;
+        }
       }
       for (const row of humanAnswerRows(event)) {
         const episode = active.get(row.callId);
-        if (!episode || row.index >= episode.form.prompts.length) continue;
+        // Our queued reply now has the same shape as a Desktop button reply.
+        // Keep it pending until its receiving turn completes.
+        if (!episode || episode === delivered || row.index >= episode.form.prompts.length) continue;
         episode.nativeAnswers.set(row.index,row.answer);
         if (episode.nativeAnswers.size === episode.form.prompts.length) {
           await archive(episode,episode.form.prompts.map((_,index)=>episode.nativeAnswers.get(index)),event.timestamp);
