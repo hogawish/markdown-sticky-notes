@@ -34,20 +34,37 @@ export function questionMarkdown(question, id, created, outcome) {
   const lines = ['---', 'id: ' + id, 'title: "' + title + '"', 'created: "' + created + '"',
     'archived: ' + !!outcome];
   if (outcome) lines.push('ended_at: "' + outcome.ended_at + '"');
-  lines.push('---', '', '## 質問', '', block(question.question), '');
+  lines.push('---', '');
+  if (question.link) lines.push(`[Claudeのチャットを開く](${question.link})`, '');
+  lines.push('## 質問', '');
+  if (question.prompts?.length) {
+    for (const prompt of question.prompts) {
+      lines.push(block(prompt.question), '');
+      lines.push(block(prompt.options.map(option =>
+        option.description ? `- ${option.label} — ${option.description}` : `- ${option.label}`).join('\n')), '');
+    }
+  } else lines.push(block(question.question), '');
   if (question.context) lines.push('## 補足', '', block(question.context), '');
   if (question.options?.length) {
     lines.push('## 選択肢', '', block(question.options.map((option, index) => `${index + 1}. ${option}`).join('\n')), '');
   }
   if (outcome) {
-    lines.push('## 結果', '', outcome.choice === 'option' ? block(outcome.option) : labels[outcome.choice || outcome.status], '');
+    lines.push('## 結果', '');
+    if (outcome.choice === 'form') {
+      question.prompts.forEach((prompt, index) => lines.push(block(prompt.question + '\n' + outcome.answers[index]), ''));
+    } else lines.push(outcome.choice === 'option' ? block(outcome.option) : labels[outcome.choice || outcome.status], '');
     if (outcome.text) lines.push(block(outcome.text), '');
     lines.push('終了：' + outcome.ended_at, '');
   }
   return lines.join('\n');
 }
 
-export function questionAnswer(question, {choice, text, option_index: index}) {
+export function questionAnswer(question, {choice, text, option_index: index, answers}) {
+  if (question.prompts?.length) {
+    if (choice !== 'form' || !Array.isArray(answers) || answers.length !== question.prompts.length ||
+        !answers.every(answer => typeof answer === 'string' && answer.trim() && !answer.includes('\0'))) return null;
+    return {status:'answered', choice, answers};
+  }
   if (text !== null && (typeof text !== 'string' || text.length > 4000 || !text.trim())) return null;
   const options = question.options ?? [];
   if (choice === 'option') {
@@ -72,7 +89,7 @@ function receiveReply(executable, note, env, signal, question) {
     child.stdin.on('error', () => {});
     child.stdout.setEncoding('utf8').on('data', data => {
       output += data;
-      if (output.length > 30_000) child.kill();
+      if (!question.prompts?.length && output.length > 30_000) child.kill();
     });
     let launchError;
     child.once('error', error => { launchError = error; });
@@ -104,6 +121,11 @@ export async function askInWindow(question, signal, {
   if (!(await fs.stat(folder)).isDirectory()) throw new Error('アーカイブ保存先を確認してください。');
   await fs.access(executable);
   if (signal.aborted) return {status:'cancelled'};
+  const completed = async () => completionFile && await fs.stat(completionFile).then(() => true, error => {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  });
+  if (await completed()) return {status:'completed_in_host'};
 
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bksf-question-'));
   const note = path.join(root, 'question.md');
@@ -126,10 +148,7 @@ export async function askInWindow(question, signal, {
       WEBVIEW2_USER_DATA_FOLDER:path.join(root, 'webview'), BKSF_LIVE_QUESTION:payload,
     });
     const outcome = {...await receiveReply(executable, note, env, signal, question), ended_at:new Date().toISOString()};
-    if (completionFile && await fs.stat(completionFile).then(() => true, error => {
-      if (error.code === 'ENOENT') return false;
-      throw error;
-    })) return {status:'completed_in_host'};
+    if (await completed()) return {status:'completed_in_host'};
     const archive = path.join(folder, 'bksf-question-' + id + '.md');
     try {
       await fs.writeFile(archive, questionMarkdown(question, id, created, outcome), {flag:'wx'});

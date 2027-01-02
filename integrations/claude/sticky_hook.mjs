@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const EXE = process.env.STICKY_APP_EXE || path.join(process.env.LOCALAPPDATA || '', 'Markdown Sticky Notes', 'app.exe');
@@ -296,6 +296,23 @@ async function main() {
   const tool = ev.tool_name || '';
   const isCu = /^mcp__(computer-use|remote-devices)__/.test(tool);
   if (fs.existsSync(path.join(HERE, 'debug.flag'))) log({ action: 'seen', name, tool, type: ev.notification_type, mode: ev.permission_mode, keys: Object.keys(ev).join(','), prompt_id: ev.prompt_id });
+  if (argv.includes('--decision-cards') &&
+      (tool === 'AskUserQuestion' || ['Notification', 'Interrupt', 'SessionEnd'].includes(name))) {
+    try {
+      const modulePath = opt('--decision-cards-from', path.join(HERE, 'question-card.mjs'));
+      const {handleQuestionCard} = await import(pathToFileURL(modulePath).href);
+      const {link} = sessionLink(session);
+      const handled = await handleQuestionCard(ev, {
+        stateDir:STATE_DIR, executable:EXE, archiveFolder:NOTE_DIR, link:validChatLink(link) ? link : null, log,
+      });
+      if (handled) return;
+    } catch (error) { log({action:'question-card-unavailable', error:error.message}); }
+    if (name === 'PermissionRequest' && tool === 'AskUserQuestion') {
+      const question = oneLine(ev.tool_input?.questions?.[0]?.question);
+      await begin(session, 'reply', 'permission', question || '質問への回答待ち', '');
+      return;
+    }
+  }
 
   switch (name) {
     case 'Notification': {

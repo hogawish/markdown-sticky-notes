@@ -13,5 +13,18 @@ if (process.argv.includes('--auto-link-only')) {
   timeout: 5,
  };
  config.hooks = { SessionStart: [{ matcher: 'startup', hooks: [hook] }] };
+} else if (process.argv.includes('--decision-cards')) {
+ const hook = (async = false) => ({
+  type: 'command', command: process.execPath,
+  args: [path.join(__dirname,'sticky_hook.mjs'), '--decision-cards'], ...(async && {async:true}),
+ });
+ const askOnly = '^AskUserQuestion$';
+ config.hooks.PreToolUse[0].matcher = '^(mcp__ccd_turn__wrap_up|mcp__computer-use__.*|mcp__remote-devices__.*)$';
+ config.hooks.PreToolUse.push({matcher:askOnly, hooks:[hook()]});
+ config.hooks.PermissionRequest = [{matcher:askOnly, hooks:[hook()]}];
+ for (const event of ['Notification','PostToolUse','PostToolUseFailure']) {
+  for (const group of config.hooks[event]) group.hooks[0] = hook(true);
+ }
+ for (const event of ['Interrupt','SessionEnd']) config.hooks[event] = [{hooks:[hook()]}];
 }
 process.stdout.write(JSON.stringify(config,null,2)+'\n');

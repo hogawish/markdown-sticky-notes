@@ -23,6 +23,9 @@ pub(super) struct Question {
     context: Option<String>,
     #[serde(default)]
     options: Vec<String>,
+    #[serde(default)]
+    prompts: Vec<Prompt>,
+    link: Option<String>,
     #[serde(skip_serializing)]
     completion_file: Option<PathBuf>,
     #[serde(skip_serializing)]
@@ -31,7 +34,20 @@ pub(super) struct Question {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Choice { Proceed, Revise, Reply, Option }
+enum Choice { Proceed, Revise, Reply, Option, Form }
+
+#[derive(Deserialize, Serialize, Clone)]
+struct Prompt {
+    question: String,
+    options: Vec<PromptOption>,
+    multiple: bool,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+struct PromptOption {
+    label: String,
+    description: String,
+}
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Reply {
@@ -39,6 +55,8 @@ pub(super) struct Reply {
     text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     option_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answers: Option<Vec<String>>,
 }
 
 static QUESTION: OnceLock<Question> = OnceLock::new();
@@ -75,6 +93,12 @@ pub(super) fn live_decision_question(window: WebviewWindow, reply: Option<Reply>
     let Some(mut reply) = reply else { return Ok(Some(question.clone())) };
     reply.text = reply.text.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
     let valid_choice = match reply.choice {
+        Choice::Form => !question.prompts.is_empty() && reply.text.is_none() && reply.option_index.is_none()
+            && reply.answers.as_ref().is_some_and(|answers| {
+                answers.len() == question.prompts.len()
+                    && answers.iter().all(|answer| !answer.trim().is_empty() && !answer.contains('\0'))
+            }),
+        _ if !question.prompts.is_empty() || reply.answers.is_some() => false,
         Choice::Proceed | Choice::Revise => question.options.is_empty() && reply.option_index.is_none(),
         Choice::Reply => reply.text.is_some() && reply.option_index.is_none(),
         Choice::Option => reply.option_index.is_some_and(|index| index < question.options.len()),

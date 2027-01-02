@@ -525,7 +525,7 @@ body.note[data-dark-paper="true"] .response-card {
 #decision-prompt { font-weight: 650; }
 #decision-context { font-size: 13px; }
 #decision-answer label { display: block; margin-top: 12px; margin-bottom: 4px; font-size: 12px; }
-#decision-text {
+#decision-answer textarea {
   box-sizing: border-box;
   width: 100%;
   min-height: 48px;
@@ -543,3 +543,8 @@ body.note[data-dark-paper="true"] .response-card {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+#decision-answer fieldset { min-width: 0; margin: 8px 0; border: 1px solid var(--approval-border); border-radius: 6px; }
+#decision-answer legend, #decision-answer fieldset label { overflow-wrap: anywhere; }
+#decision-answer fieldset label { margin: 4px 0; }
+#decision-answer fieldset small { display: block; margin-inline-start: 22px; }
+#decision-chat { color: var(--approval-accent); }
