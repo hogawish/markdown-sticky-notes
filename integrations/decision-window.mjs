@@ -94,7 +94,9 @@ function receiveReply(executable, note, env, signal, question) {
   });
 }
 
-export async function askInWindow(question, signal, {executable, archiveFolder}) {
+export async function askInWindow(question, signal, {
+  executable, archiveFolder, completionFile, id = randomUUID(), created = new Date().toISOString(),
+}) {
   if (!path.isAbsolute(executable) || !path.isAbsolute(archiveFolder)) {
     throw new Error('BKSFのexeとアーカイブ保存先を絶対パスで設定してください。');
   }
@@ -103,8 +105,6 @@ export async function askInWindow(question, signal, {executable, archiveFolder})
   await fs.access(executable);
   if (signal.aborted) return {status:'cancelled'};
 
-  const id = randomUUID();
-  const created = new Date().toISOString();
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bksf-question-'));
   const note = path.join(root, 'question.md');
   try {
@@ -115,7 +115,7 @@ export async function askInWindow(question, signal, {executable, archiveFolder})
       folders:[{path:root, label:'判断待ち'}],
       notes:{[path.toNamespacedPath(note)]:{w:460,h:420,pin:true}},
     }), {flag:'wx'});
-    const payload = JSON.stringify({...question, note});
+    const payload = JSON.stringify({...question, note, completion_file:completionFile});
     if (payload.length > 30_000) throw new Error('質問・補足・選択肢の合計がWindowsで渡せるサイズを超えています。');
     const env = {...process.env};
     for (const key of Object.keys(env)) {
@@ -126,6 +126,10 @@ export async function askInWindow(question, signal, {executable, archiveFolder})
       WEBVIEW2_USER_DATA_FOLDER:path.join(root, 'webview'), BKSF_LIVE_QUESTION:payload,
     });
     const outcome = {...await receiveReply(executable, note, env, signal, question), ended_at:new Date().toISOString()};
+    if (completionFile && await fs.stat(completionFile).then(() => true, error => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    })) return {status:'completed_in_host'};
     const archive = path.join(folder, 'bksf-question-' + id + '.md');
     try {
       await fs.writeFile(archive, questionMarkdown(question, id, created, outcome), {flag:'wx'});

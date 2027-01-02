@@ -1385,6 +1385,19 @@ fn watch_card_parent(app: &AppHandle) {
         CARD_PARENT_ALIVE.store(false, Ordering::SeqCst);
         owner.exit(0);
     });
+    if let Some(file) = decision_question::completion_file() {
+        let owner = app.clone();
+        std::thread::spawn(move || {
+            while CARD_PARENT_ALIVE.load(Ordering::SeqCst) {
+                if file.is_file() {
+                    CARD_PARENT_ALIVE.store(false, Ordering::SeqCst);
+                    owner.exit(0);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        });
+    }
     let Some(expiry) = expiry else { return };
     let deadline = app.clone();
     std::thread::spawn(move || {

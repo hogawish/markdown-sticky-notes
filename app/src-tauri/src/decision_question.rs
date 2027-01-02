@@ -24,6 +24,8 @@ pub(super) struct Question {
     #[serde(default)]
     options: Vec<String>,
     #[serde(skip_serializing)]
+    completion_file: Option<PathBuf>,
+    #[serde(skip_serializing)]
     expires_at_ms: Option<u64>,
 }
 
@@ -54,6 +56,10 @@ pub(super) fn is_card(path: &Path) -> bool {
     QUESTION.get().is_some_and(|question| question.note == path)
 }
 
+pub(super) fn completion_file() -> Option<PathBuf> {
+    QUESTION.get()?.completion_file.clone()
+}
+
 #[tauri::command]
 pub(super) fn live_decision_question(window: WebviewWindow, reply: Option<Reply>) -> Result<Option<Question>, String> {
     let Some(question) = QUESTION.get() else { return Ok(None) };
@@ -61,7 +67,9 @@ pub(super) fn live_decision_question(window: WebviewWindow, reply: Option<Reply>
     let path = path_of_window(&state, &window).ok().and_then(|path| fs::canonicalize(path).ok());
     if path.as_ref() != Some(&question.note) { return Ok(None) }
     let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-    if !CARD_PARENT_ALIVE.load(Ordering::SeqCst) || question.expires_at_ms.is_some_and(|expiry| now >= expiry) {
+    if !CARD_PARENT_ALIVE.load(Ordering::SeqCst) || question.expires_at_ms.is_some_and(|expiry| now >= expiry)
+        || question.completion_file.as_ref().is_some_and(|file| file.is_file())
+    {
         return Err("この質問は終了しています".into());
     }
     let Some(mut reply) = reply else { return Ok(Some(question.clone())) };
