@@ -41,7 +41,11 @@ struct Prompt {
     question: String,
     options: Vec<PromptOption>,
     multiple: bool,
+    #[serde(rename = "allowOther", default = "accept_free_text")]
+    allow_other: bool,
 }
+
+fn accept_free_text() -> bool { true }
 
 #[derive(Deserialize, Serialize, Clone)]
 struct PromptOption {
