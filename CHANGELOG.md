@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.4
+
+- Add opt-in Claude Code question cards for built-in multiple-choice questions. Answer from Claude or the sticky note and keep one Markdown record with the answer and end time.
+- Show all questions in a single card, including multiple selections and free-text answers.
+- Allow general BKSF decision questions with custom choices and remove the app's fixed two-minute deadline. The host can still cancel a pending call.
+
 ## 0.23.3
 
 - Add opt-in BKSF decision cards for PR and design questions. Answer from the sticky note with a button or free text, then archive the question and reply with an end time.

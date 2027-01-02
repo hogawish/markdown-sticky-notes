@@ -1441,24 +1441,50 @@ async function showDecisionQuestion() {
   const form = $("decision-answer");
   const text = $("decision-text");
   const send = $("decision-send");
+  const chat = $("decision-chat");
+  if (question.link) {
+    chat.hidden = false;
+    chat.addEventListener("click", async event => {
+      if (!event.isTrusted) return;
+      try { await invoke("open_app_link", {uri:question.link}); }
+      catch (error) { setStatus(String(error)); }
+    });
+  }
+  if (question.options?.length) {
+    for (const button of form.querySelectorAll("[data-decision-choice]")) button.remove();
+    question.options.forEach((label, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.decisionChoice = "option";
+      button.dataset.optionIndex = String(index);
+      button.textContent = label;
+      send.before(button);
+    });
+  }
   const buttons = [...form.querySelectorAll("button")];
-  $("decision-topic").textContent = question.topic === "pull_request" ? "判断待ち · PR送信" : "判断待ち · 設計確認";
+  const topicLabels = {pull_request: "判断待ち · PR送信", design: "判断待ち · 設計確認"};
+  $("decision-topic").textContent = topicLabels[question.topic] ?? "判断待ち";
   $("decision-prompt").textContent = question.question;
+  $("decision-prompt").hidden = !question.question;
   $("decision-context").textContent = question.context || "";
   $("decision-context").hidden = !question.context;
   $("editor").hidden = true;
   card.hidden = false;
+  if (question.prompts?.length) {
+    showDecisionForm(form, question.prompts);
+    return true;
+  }
 
   let sending = false;
   text.addEventListener("input", () => { send.disabled = sending || !text.value.trim(); });
-  async function reply(event, choice) {
+  async function reply(event, choice, optionIndex = null) {
     if (!event.isTrusted || sending) return;
     const answer = text.value.trim();
     if (choice === "reply" && !answer) return;
     sending = true;
     buttons.forEach(button => { button.disabled = true; });
     try {
-      await invoke("live_decision_question", {reply: {choice, text: answer || null}});
+      await invoke("live_decision_question", {reply: {choice, text: answer || null, option_index: optionIndex}});
     } catch (error) {
       setStatus(String(error));
       sending = false;
@@ -1467,13 +1493,81 @@ async function showDecisionQuestion() {
     }
   }
   for (const button of form.querySelectorAll("[data-decision-choice]")) {
-    button.addEventListener("click", event => void reply(event, button.dataset.decisionChoice));
+    button.addEventListener("click", event => {
+      const {decisionChoice, optionIndex} = button.dataset;
+      void reply(event, decisionChoice, optionIndex === undefined ? null : Number(optionIndex));
+    });
   }
   form.addEventListener("submit", event => {
     event.preventDefault();
     void reply(event, "reply");
   });
   return true;
+}
+
+function showDecisionForm(form, prompts) {
+  form.replaceChildren();
+  const immediate = prompts.length === 1 && !prompts[0].multiple;
+  const fields = prompts.map((prompt, index) => {
+    const field = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = prompt.question;
+    field.append(legend);
+    const choices = prompt.options.map(option => {
+      if (immediate) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = option.label;
+        if (option.description) button.title = option.description;
+        button.addEventListener("click", event => void submit(event, [option.label]));
+        field.append(button);
+        return null;
+      }
+      const label = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = prompt.multiple ? "checkbox" : "radio";
+      check.name = "question-" + index;
+      check.value = option.label;
+      label.append(check, document.createTextNode(" " + option.label));
+      if (option.description) {
+        const description = document.createElement("small");
+        description.textContent = option.description;
+        label.append(description);
+      }
+      field.append(label);
+      return check;
+    });
+    const custom = document.createElement("textarea");
+    custom.rows = 1;
+    custom.placeholder = "自由記述";
+    custom.setAttribute("aria-label", prompt.question + "への自由記述");
+    field.append(custom);
+    form.append(field);
+    return () => custom.value.trim() || choices.filter(choice => choice?.checked).map(choice => choice.value).join(", ");
+  });
+  const send = document.createElement("button");
+  send.type = "submit";
+  send.textContent = "回答を送信";
+  send.disabled = true;
+  form.append(send);
+  let sending = false;
+  const buttons = form.querySelectorAll("button");
+  const refresh = () => {
+    buttons.forEach(button => { button.disabled = sending; });
+    send.disabled = sending || fields.some(read => !read());
+  };
+  form.addEventListener("input", refresh);
+  async function submit(event, answers) {
+    if (!event.isTrusted || sending || answers.some(answer => !answer)) return;
+    sending = true;
+    refresh();
+    try { await invoke("live_decision_question", {reply:{choice:"form", answers}}); }
+    catch (error) { setStatus(String(error)); sending = false; refresh(); }
+  }
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    void submit(event, fields.map(read => read()));
+  });
 }
 
 (async () => {
