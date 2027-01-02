@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.6
+
+## 0.23.6
+
+- Send Codex Desktop card replies in Codex's native question-reply format so the original question card can close when the reply arrives. Keep one submission and one timed Markdown record. Replies are queued while the original turn runs.
+
 ## 0.23.5
 
 - Add opt-in cards for Codex Desktop's asynchronous multiple-choice questions. Put the original chat, turn, and question identifiers on replies sent directly through the Codex CLI.

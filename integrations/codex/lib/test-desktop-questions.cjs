@@ -40,11 +40,18 @@ async function main() {
     cards[0].resolve({status:'answered',answers:['青']});
     await tick();
     assert.equal(sent.length,1);
-    assert.match(sent[0],/"turn_id":"turn-card".*"question_call_id":"call-card".*"question_index":0,"answer":"紫"/);
+    const envelope = /^<send_user_message_question_reply>(.*)<\/send_user_message_question_reply>$/.exec(sent[0]);
+    assert(envelope);
+    assert.deepEqual(JSON.parse(envelope[1]),[{
+      questionItemId:JSON.stringify(['request_user_input_async','call-card',0]),
+      question:'どの色？',answer:'紫',
+    }]);
     await controller.observe(user(sent[0],'turn-other','agent'));
     await controller.observe(lifecycle('task_complete','turn-other'));
     assert.equal(files().length,0);
     await controller.observe(user(sent[0],'turn-received'));
+    assert.equal(files().length,0);
+    assert(controller.waiting());
     await controller.observe(lifecycle('task_complete','turn-received'));
     await controller.observe(lifecycle('task_complete','turn-received'));
     assert.equal(files().length,1);
